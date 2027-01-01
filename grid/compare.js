@@ -24,15 +24,17 @@ export function comparisonFacts(r) {
         ? 'Reservierung prüfen'
         : zero
           ? 'Keine reguläre Zuteilung'
-          : !q
-            ? 'Verfahren offen'
-            : !q.proof.current
-              ? 'Quelle prüfen'
-              : q.fit === 'clarify'
-                ? 'Kriterien prüfen'
-                : applicationLabel(q);
+          : r.injection?.blocked
+            ? 'Netzpunkt klären'
+            : !q
+              ? 'Verfahren offen'
+              : !q.proof.current
+                ? 'Quelle prüfen'
+                : q.fit === 'clarify'
+                  ? 'Kriterien prüfen'
+                  : applicationLabel(q);
   const action =
-    conflict || r.holds.length || r.pending?.length
+    conflict || r.holds.length || r.pending?.length || r.injection?.blocked
       ? r.message
       : zero
         ? 'Andere Anschlusswege mit dem Betreiber klären.'
@@ -59,11 +61,14 @@ export function comparisonFacts(r) {
     warning: !!(
       conflict ||
       zero ||
+      r.injection?.blocked ||
       r.holds.length ||
       (q && (!q.proof.current || q.phase === 'maintenance'))
     ),
     title,
-    source: ambiguous ? null : (q?.profile.operatorSources?.[r.operator?.id] ?? q?.profile.sources[0]),
+    source:
+      r.injection?.sources[0] ??
+      (ambiguous ? null : (q?.profile.operatorSources?.[r.operator?.id] ?? q?.profile.sources[0])),
     date: next ? eventTime(next.event) : 'Offen',
     timeNote,
     dateDetail: next?.event.label,

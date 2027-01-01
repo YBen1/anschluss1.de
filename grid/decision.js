@@ -2,6 +2,7 @@ import { filingCheck } from './filing.js';
 import { candidateRequest } from './candidate.js';
 import { advanceFor } from './advance.js';
 import { timePlan } from './durations.js';
+import { injectionFor } from './injection.js';
 import { assessFeed } from './feedlimit.js';
 import { routingFor } from './transfer.js';
 // The eligibility test, timing and evidence status are deliberately independent.
@@ -454,6 +455,7 @@ export function requiresHour(schedule) {
 }
 export function applicationLabel(row, proof = row.proof) {
   if (!proof?.current) return 'Quelle prüfen';
+  if (row.injectionHold) return 'Netzpunkt klären';
   if (row.intakeDependent) return 'Zuerst Zuteilung klären';
   if (requiresHour(row)) return 'Heute · Uhrzeit klären';
   return PHASES[row.phase];
@@ -987,6 +989,22 @@ export function evaluate(grid, input, now = new Date(), context) {
     (operator && req.level !== 'auto' && !operator.levels.includes(req.level))
   )
     applyLocationCheck(result, context?.state ?? null);
+  result.injection = injectionFor(result, (ids) => evidenceAt(ids, grid, day));
+  if (result.injection) {
+    const hint = result.injection;
+    result.tasks.unshift(hint.task);
+    if (hint.blocked) {
+      // Do not open the portal for just the draw half of a joint request.
+      result.message = hint.title + '. ' + hint.task;
+      for (const route of result.applicable) {
+        route.fit = 'clarify';
+        route.withinWindow = false;
+        route.blocked = true;
+        route.injectionHold = hint.title;
+        route.missing.unshift(hint.title + '.');
+      }
+    }
+  }
   result.works = contextWorks(grid, result);
   result.advance = advanceFor(result, (ids) => evidenceAt(ids, grid, day));
   if (result.advance) result.tasks.push(result.advance.task);
@@ -1004,6 +1022,7 @@ export function evaluate(grid, input, now = new Date(), context) {
 // Avoid silently choosing the first of several unresolved alternatives.
 export function procedureLead(r) {
   if (r.outOfArea || r.levelConflict) return { entry: null, title: 'Zuordnung offen', ambiguous: false };
+  if (r.injection?.blocked) return { entry: null, title: r.injection.title, ambiguous: false };
   const parallel =
     r.req.direction === 'both' &&
     ['draw', 'feed'].every((dir) => r.applicable.some((q) => q.profile.eligibility.direction === dir));
@@ -1049,6 +1068,9 @@ export function compareOperators(grid, input, { state = null, now = new Date() }
       if (result.outOfArea || (result.locality && !result.locality.canAddress)) {
         group = result.outOfArea ? 'unmatched' : 'clarify';
         why = result.message;
+      } else if (result.injection?.blocked) {
+        group = result.injection.state === 'higher' ? 'alternative' : 'clarify';
+        why = result.injection.title;
       } else if (!p.length) {
         group = 'unmatched';
         why = result.prechecks.length

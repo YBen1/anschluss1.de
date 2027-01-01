@@ -535,3 +535,36 @@ li + li {
 .lv-amounts small {
   margin-inline: 0.5em;
 }
+
+/* A technical ceiling for one point is not a capacity award. */
+.injection > ul {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  border-block: 1px solid var(--line, #cdd8d8);
+}
+.injection > ul > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-block: 10px;
+  margin: 0;
+  gap: 4px 12px;
+}
+.injection > ul > li + li {
+  border-top: 1px solid var(--line, #cdd8d8);
+}
+.injection > ul > li span {
+  flex: 1 1 168px;
+  min-width: 0;
+}
+.injection > ul > li small {
+  display: block;
+  color: var(--quiet, #48595c);
+}
+.injection > ul > li strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--active, #135c52);
+}

@@ -98,7 +98,7 @@ export function tasksFor(r) {
         ),
       });
   }
-  for (const p of r.outOfArea || r.levelConflict ? [] : r.applicable)
+  for (const p of r.outOfArea || r.levelConflict || r.injection?.blocked ? [] : r.applicable)
     sections.push({
       title: p.profile.title + (p.fit === 'clarify' ? ' · falls einschlägig' : ''),
       items: [...filingSteps(p), ...p.profile.documents],
@@ -116,6 +116,7 @@ export function requestDraft(r, site) {
         !r.levelConflict &&
         (!r.locality || r.locality.canAddress) &&
         (!r.transfer || r.transfer.canAddress) &&
+        r.injection?.state !== 'higher' &&
         r.operator?.legal) ||
         '[Netzbetreiber noch zu bestimmen]'),
     'Betreff: ' +
@@ -143,6 +144,7 @@ export function requestDraft(r, site) {
     'Planung: ' + projectLabel(req),
     'Vorgesehene Netzebene: ' + (LEVELS[req.level] || '[bitte geeignete Ebene vorschlagen]'),
   ];
+  if (r.injection) lines.push(r.injection.question);
   if (r.referral && r.referral.state !== 'below' && !r.outOfArea && !r.levelConflict)
     lines.push(
       'Bitte teilen Sie uns mit, ob nach Ihrer Prüfung eine Weiterleitung an den vorgelagerten Betreiber erforderlich ist und unter welchen Bedingungen eine Kaution zu stellen wäre.',

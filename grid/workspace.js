@@ -74,10 +74,12 @@ function checklistHTML(r, marked, grid) {
     r.outOfArea ||
     r.levelConflict ||
     (r.locality && !r.locality.canAddress) ||
-    (r.transfer && !r.transfer.canAddress);
+    (r.transfer && !r.transfer.canAddress) ||
+    r.injection?.state === 'higher';
   return `<div class="prepare"><h3>${h(unclear ? 'Zuständigkeit offen' : r.operator?.name || 'Betreiber noch offen')}</h3>
  ${unclear ? '<p class="notice warn">' + h(r.message) + '</p>' : ''}
- <p>${h(projectLabel(r.req))}</p><p class="hint">${h(r.project.attention)}</p>
+   ${r.injection?.blocked && !unclear ? '<p class="notice warn">' + h(r.message) + '</p>' : ''}
+  <p>${h(projectLabel(r.req))}</p><p class="hint">${h(r.project.attention)}</p>
  <button class="text-button" data-review-details>Prüfgrundlagen öffnen →</button>
  <div class="row-title"><h3>Unterlagen &amp; Aufgaben</h3><span class="task-count" role="status">${count} / ${total}</span></div>
  <progress id="done-count" value="${count}" max="${total}" aria-label="Erledigte Prüfschritte"></progress>

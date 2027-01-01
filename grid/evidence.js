@@ -3,6 +3,7 @@ import { advanceHTML } from './advance.js';
 import { networkSummary } from './expansion-summary.js';
 import { timingHTML } from './durations.js';
 import { marketPrompt } from './markets.js';
+import { injectionHTML } from './injection.js';
 import { feedHTML } from './feed-view.js';
 import { publicationNote } from './publications.js';
 import { lawNoticeHTML } from './statutes.js';
@@ -247,7 +248,7 @@ export function procedureHTML(grid, x, operator) {
  ${!x.proof.current ? '<p class="notice warn">Erneute Quellenprüfung fällig. Frist vor der Antragstellung bestätigen.</p>' : ''}
  <div class="fit-note ${state}"><strong>${h(x.phase === 'hold' && x.fit === 'possible' ? 'Profil vom Hinweis betroffen' : FIT[x.fit])}</strong>
  ${list([...x.reasons, ...x.missing, ...x.exclusions])}</div>
- <p><strong>Nächster Schritt</strong> · ${h(p.next)}</p>
+ <p><strong>Nächster Schritt</strong> · ${h(x.injectionHold || p.next)}</p>
  ${steps.length ? '<div class="filing-note"><strong>Mehrere Anfragen und Teilzuteilung</strong>' + list(steps) + source(grid, x.filing.source, x.filing.clause) + '</div>' : ''}
  ${infoForms.length ? '<div class="inline-links"><strong>Vorlagen zur Vorbereitung</strong> ' + infoForms.map((k) => source(grid, k, grid.sources[k].title)).join(' ') + '</div>' : ''}
  ${timeline(x.dated)}
@@ -386,13 +387,15 @@ export function assessmentHTML(grid, r) {
       t !== r.locality?.task &&
       t !== r.referral?.task &&
       t !== r.charging?.task &&
+      t !== r.injection?.task &&
       t !== r.feedCheck?.task,
   );
   return `<div class="reading">
  <p class="subline">${h(PROJECT_TYPES[r.req.project])} · ${h(projectLabel(r.req))} · ${h(LEVELS[r.req.level] || 'Netzebene offen')}</p>
  ${operatorHead(grid, r)}
- <p class="notice${(r.transfer && !r.transfer.canAddress) || (r.locality && !r.locality.canAddress) || r.outOfArea || r.levelConflict || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
+ <p class="notice${r.injection?.blocked || (r.transfer && !r.transfer.canAddress) || (r.locality && !r.locality.canAddress) || r.outOfArea || r.levelConflict || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
  ${localMessage ? sources(grid, [r.locality.source]) : r.locality ? '<section class="district-check"><h3>Gebietshinweis</h3><p>' + h(r.locality.task) + '</p>' + sources(grid, [r.locality.source]) + '</section>' : ''}
+ ${injectionHTML(r.injection, r.injection ? sources(grid, r.injection.sources) : '')}
  ${feedHTML(r.feedCheck, r.feedCheck ? sources(grid, r.feedCheck.sources) : '')}
  ${r.charging ? '<section class="charging-review"><h3>Ladeeinrichtungen · § 19 NAV</h3><p>' + h(r.charging.task) + '</p>' + sources(grid, r.charging.sources) + '</section>' : ''}
  ${r.referral ? '<section class="upstream-review"><h3>Nach der lokalen Prüfung</h3><p>' + h(r.referral.reason) + '</p><p>' + h(r.referral.task) + '</p>' + (r.referral.example ? '<p class="notice">' + h(r.referral.example) + '</p>' : '') + sources(grid, [r.referral.source]) + '</section>' : ''}
