@@ -286,6 +286,14 @@ export function requestDraft(r, site, grid) {
           'Falls der nächstgelegene Punkt nicht ausreicht, nennen Sie bitte eine Alternative sowie die nach Ausbau erwartete Leistung mit Termin und unverbindlicher Kostenspanne.',
         ]
       : []),
+    ...(r.applicable?.some(
+      (x) => x.profile.id === 'enervie-equal' && x.proof.current && x.fit !== 'outside',
+    )
+      ? [
+          'Bitte bestätigen Sie den Zugang über das Hausanschlussportal, die für die Spannungsebene angenommenen Formulare und die Zuordnung zum Januarverfahren.',
+          'Wie werden eine mögliche Teilleistung und die Mindestleistung berücksichtigt? Bitte teilen Sie uns die Preise der Studie, die Berechnungsbasis des Baukostenzuschusses sowie Steuerbehandlung, Fälligkeit, Anrechnung und Rückzahlung einer Reservierungsgebühr vor Beauftragung mit.',
+        ]
+      : []),
     ...(r.advance
       ? [
           'Fällt schon vor Bearbeitung eine Vorauszahlung an? Bitte nennen Sie die maßgebliche Leistung und Rundung, die Fälligkeit sowie die Voraussetzungen für Anrechnung, Rückzahlung und Verfall, auch wenn kein Angebot möglich ist.',

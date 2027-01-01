@@ -75,31 +75,35 @@ export function comparisonFacts(r) {
     date: next ? eventTime(next.event) : 'Offen',
     timeNote,
     dateDetail: next?.event.label,
-    amount: sample
-      ? sample.chargeable
-        ? sample.options.map((opt) => euro(opt.net)).join(' oder ')
-        : euro(0)
-      : quote.net == null
-        ? 'Offen'
-        : euro(quote.net),
-    amountNote: sample
-      ? 'Rechenbeispiel netto · ' +
-        (sample.unit === 'kVA'
-          ? 'Niederspannung je kVA'
-          : sample.options.length === 1
-            ? 'Niederspannung'
-            : 'Gewerbe mit Standardlastprofil oder Sonderkunde mit Leistungsmessung') +
-        ' · ' +
-        quote.tariff.referenceYear +
-        ' · Anwendbarkeit prüfen'
-      : quote.net == null
-        ? quote.message
-        : [
-            quote.tariff.provisional ? 'Vorläufig' : 'Beispiel',
-            'netto',
-            billText(r.req.billing),
-            quote.tariff.referenceYear,
-          ].join(' · '),
+    amount: quote.study
+      ? euro(quote.study.amount)
+      : sample
+        ? sample.chargeable
+          ? sample.options.map((opt) => euro(opt.net)).join(' oder ')
+          : euro(0)
+        : quote.net == null
+          ? 'Offen'
+          : euro(quote.net),
+    amountNote: quote.study
+      ? ['Beispiel', quote.study.level, quote.study.year, 'Steuerbasis offen'].join(' · ')
+      : sample
+        ? 'Rechenbeispiel netto · ' +
+          (sample.unit === 'kVA'
+            ? 'Niederspannung je kVA'
+            : sample.options.length === 1
+              ? 'Niederspannung'
+              : 'Gewerbe mit Standardlastprofil oder Sonderkunde mit Leistungsmessung') +
+          ' · ' +
+          quote.tariff.referenceYear +
+          ' · Anwendbarkeit prüfen'
+        : quote.net == null
+          ? quote.message
+          : [
+              quote.tariff.provisional ? 'Vorläufig' : 'Beispiel',
+              'netto',
+              billText(r.req.billing),
+              quote.tariff.referenceYear,
+            ].join(' · '),
   };
 }
 function costText(cost) {

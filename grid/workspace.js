@@ -51,6 +51,7 @@ function synopsis(r, grid) {
  }
  ${date ? `<div class="summary-item"><span>Nächster Termin</span><strong>${h(eventTime(date))}</strong><small>${h(date.label)}</small></div>` : ''}
  ${quote.lowVoltage ? '<div class="summary-item"><span>Baukostenzuschuss</span><strong>Rechenbeispiel in den Details</strong></div>' : ''}
+ ${quote.study ? `<div class="summary-item"><span>BKZ-Beispiel · ${quote.study.year}</span><strong>${h(euro(quote.study.amount))}</strong><small>Steuerbasis offen · nur Baukostenzuschuss</small></div>` : ''}
  ${quote.net != null ? `<div class="summary-item"><span>BKZ-Beispiel</span><strong>${h(euro(quote.net))}</strong><small>${quote.status === 'provisional' ? 'Vorläufig · ' : ''}netto · nur Baukostenzuschuss</small></div>` : ''}
  ${o ? '<p class="' + (r.outOfArea || r.levelConflict || (r.locality && !r.locality.canAddress) ? 'notice warn' : 'hint') + '">' + h(r.message) + '</p>' : ''}
  ${r.prechecks?.length ? '<div class="summary-item"><span>Vorabfrage</span><strong>' + h(routeSummary(r)) + '</strong></div>' : ''}

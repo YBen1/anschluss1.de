@@ -1,6 +1,7 @@
 import { filingCheck } from './filing.js';
 import { candidateRequest } from './candidate.js';
 import { advanceFor } from './advance.js';
+import { studyQuote } from './study-price.js';
 import { timePlan } from './durations.js';
 import { mapYearsFor } from './map-years.js';
 import { checklistFor } from './checklist.js';
@@ -293,7 +294,7 @@ export function applicability(p, r) {
         missing.push('Den abweichenden Netzaufbau vor der Einreichung mit Stromnetz Berlin klären.');
     }
   }
-  if (p.id === 'beu-pv-lv' && r.project === 'solar') {
+  if (['beu-pv-lv', 'syna-pv-lv'].includes(p.id) && r.project === 'solar') {
     const kw = convert(r.ratedPower, r.ratedUnit, 'kW');
     const net = powerAt(r, 'kW', 'additional', 'feed');
     if (r.direction === 'both')
@@ -461,11 +462,13 @@ export function applicability(p, r) {
     }
     if (e.reviewAtLimit && threshold.boundary)
       missing.push(
-        'Genaue Grenze von ' +
-          number(t.value) +
-          ' ' +
-          t.unit +
-          ' erreicht. Passenden Zugang und Nachweisklasse bestätigen lassen.',
+        t.basis === 'additional' && p.id === 'enervie-equal'
+          ? 'Genau 5 MVA Bezug. Die Vergabeseite schließt den Grenzwert ein. Wegen abweichender allgemeiner Hinweise Zuordnung bestätigen und den Januarstichtag vorsorglich einhalten.'
+          : 'Genaue Grenze von ' +
+              number(t.value) +
+              ' ' +
+              t.unit +
+              ' erreicht. Passenden Zugang und Nachweisklasse bestätigen lassen.',
       );
     if (e.reentry && r.priorAllocation === 'yes') {
       // A prior application in the binding period overrides size, never level or direction.
@@ -1265,6 +1268,11 @@ export function evaluate(grid, input, now = new Date(), context) {
         message: result.checklist.title + '. ' + result.checklist.task,
       };
     }
+  }
+  const study = studyQuote(result, (ids) => evidenceAt(ids, grid, day));
+  if (study) {
+    result.quote = study;
+    result.tasks.push(study.message);
   }
   result.works = contextWorks(grid, result);
   result.advance = advanceFor(result, (ids) => evidenceAt(ids, grid, day));

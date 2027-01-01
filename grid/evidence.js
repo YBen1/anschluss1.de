@@ -1,6 +1,7 @@
 import { caseLinks } from './related-cases.js';
 import { filingSteps } from './filing.js';
 import { advanceHTML } from './advance.js';
+import { studyHTML } from './study-price.js';
 import { networkSummary } from './expansion-summary.js';
 import { mapYearsHTML } from './map-years.js';
 import { timingHTML } from './durations.js';
@@ -169,6 +170,8 @@ export function lowVoltageHTML(quote) {
   );
 }
 export function billingNote(grid, quote, req) {
+  if (quote.study)
+    return '<section class="quote">' + studyHTML(quote, (keys) => sources(grid, keys), euro) + '</section>';
   const { tariff: t } = quote;
   return `<section class="quote"><h3>Baukostenzuschuss</h3>${
     quote.net != null
@@ -187,7 +190,7 @@ export function billingNote(grid, quote, req) {
         '</p>'
       : ''
   }
- <p>${h(quote.message)}</p>
+ <p>${h(quote.message)}</p>${!t && quote.evidence ? sources(grid, quote.evidence) : ''}
  ${lowVoltageHTML(quote)}${tariffBasisHTML(quote, req)}
  ${t ? `<p class="hint">${t.provisional ? 'Vorläufiges Preisblatt' : 'Preisblatt'} ${t.referenceYear} · ${h(t.qualification)}</p>${sources(grid, quote.evidence ?? [t.source])}` : ''}
  ${quote.net != null ? '<p class="hint">Getrennt von Tiefbau, Verstärkung, übrigen Anschlusskosten und eigenen Szenarien. Nicht doppelt ansetzen.</p>' : ''}</section>`;
@@ -256,6 +259,37 @@ export function applicationLinks(grid, x) {
     (k) => k && currentLink(grid, k, x.onDay),
   );
 }
+// A published annual deadline does not establish that intake is open.
+// Offer registration separately and only for the confirmed operator and route.
+export function preparationPortal(grid, x) {
+  const key = x.profile.entryLink;
+  if (
+    x.profile.id !== 'enervie-equal' ||
+    key !== 'enervie-portal' ||
+    x.profile.channel !== 'portal' ||
+    x.phase !== 'schedule' ||
+    !x.proof.current ||
+    x.blocked ||
+    x.intakeDependent ||
+    x.fit !== 'possible' ||
+    x.threshold?.pass !== true ||
+    x.threshold.boundary ||
+    !validDay(x.onDay) ||
+    x.onDay < '2027-01-01' ||
+    !x.next?.some(
+      (e) =>
+        e.kind === 'deadline' &&
+        e.date === '2027-01-31' &&
+        e.date > x.onDay &&
+        e.source === 'enervie-allocation',
+    ) ||
+    !currentLink(grid, key, x.onDay) ||
+    grid.sources[key].policy !== 'external' ||
+    grid.sources[key].url !== 'https://hav.enervie-vernetzt.de/'
+  )
+    return null;
+  return key;
+}
 const FORM_STAGE = {
   start: 'Anmeldung',
   technical: 'Technische Angaben',
@@ -300,6 +334,7 @@ function guideMarkup(grid, x, links) {
 }
 export function procedureHTML(grid, x, operator) {
   const links = applicationLinks(grid, x);
+  const registration = preparationPortal(grid, x);
   const steps = filingSteps(x);
   const infoForms =
     x.filing &&
@@ -350,6 +385,7 @@ export function procedureHTML(grid, x, operator) {
  ${def('Bei Engpässen', p.alternative)}${p.contact ? def('Kontakt', p.contact) : ''}</dl>
  <h4>Erforderliche Unterlagen prüfen</h4>${list(p.documents)}</div></details>
  ${guide}
+ ${registration ? '<div class="inline-links">' + source(grid, registration, 'Für das Hausanschlussportal registrieren') + '</div><p class="hint">Zur Vorbereitung. Die Annahme der Unterlagen im Portal prüfen.</p>' : ''}
  ${links.includes(p.entryLink) ? '<div class="inline-links">' + source(grid, p.entryLink, p.channel === 'form' ? 'Formular beim Betreiber ansehen' : 'Betreiberportal ansehen') + '</div>' : ''}
  ${
    !guide && p.forms?.some((key) => links.includes(key))

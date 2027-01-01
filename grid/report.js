@@ -1,5 +1,6 @@
 import { filingSteps } from './filing.js';
 import { advanceHTML } from './advance.js';
+import { studyHTML } from './study-price.js';
 import { networkSummary } from './expansion-summary.js';
 import { mapYearsHTML } from './map-years.js';
 import { timingHTML } from './durations.js';
@@ -17,6 +18,7 @@ import {
   CONTEXT,
   operatorPortal,
   applicationLinks,
+  preparationPortal,
   lowVoltageHTML,
   tariffBasisHTML,
 } from './evidence.js';
@@ -107,9 +109,11 @@ function proceedings(item, grid, see) {
         ? p.sources.filter((k) => k === override || !Object.values(p.operatorSources).includes(k))
         : p.sources;
       const explanation = unique([...q.reasons, ...q.missing, ...filingSteps(q)]);
+      const registration = preparationPortal(grid, q);
       return `<article class="process"><h3>${h(p.title)}${see([...refs, ...applicationLinks(grid, q)])}</h3>
   <p class="meta">${h(METHODS[p.method])} · ${h(applicationLabel(q))} · ${q.fit === 'possible' ? 'Profil passt zur Eingabe' : 'Zuordnung klären'}${!q.proof.current ? ' · Quelle erneut prüfen' : ''}</p>
   <p>${h(p.summary)}</p>${list(explanation)}
+  ${registration ? '<p>Zur Vorbereitung im Hausanschlussportal registrieren und Annahme prüfen.' + see([registration]) + '</p>' : ''}
   ${q.next.map((e) => `<p><b>${h(eventTime(e))}</b> · ${h(EVENT_KINDS[e.kind])} · ${h(e.label)}${see([e.source])}</p>`).join('')}
   <p><b>Nächster Schritt</b> · ${h(q.routeGate || p.next)}</p>
   ${p.fees ? '<p><b>Kosten und Sicherheiten</b> · ' + h(p.fees) + '</p>' : ''}
@@ -163,11 +167,12 @@ function routeBlock(r, see) {
   );
 }
 function quoteBlock(r, see) {
+  if (r.quote.study) return studyHTML(r.quote, see, euro);
   const q = r.quote,
     t = q.tariff;
   return `<h3>Baukostenzuschuss</h3>
  ${q.net != null ? `<p><b>${price(q.net)} netto</b> · ${number(q.count)} ${h(q.unit)} × ${euro(q.rate)} je ${h(q.unit)} · ${h(billText(r.req.billing))} · ${t.provisional ? 'vorläufiger Preis' : 'Preisstand'} ${t.referenceYear}${see(q.evidence ?? [t.source])}</p>` : ''}
- <p>${h(q.message)}${t && q.net == null ? see(q.evidence ?? [t.source]) : ''}</p>
+ <p>${h(q.message)}${(t || q.evidence) && q.net == null ? see(q.evidence ?? [t.source]) : ''}</p>
  ${lowVoltageHTML(q)}${tariffBasisHTML(q, r.req)}
  ${t ? '<p class="note">' + h(t.qualification) + '</p>' : ''}`;
 }
