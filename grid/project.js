@@ -260,7 +260,17 @@ export function normalizeProject(raw, now = new Date()) {
   const targetDate = empty(raw.targetDate) ? null : raw.targetDate;
   if (targetDate && (!validDay(targetDate) || targetDate < MIN_DATE))
     throw Error('Gewünschter Termin muss ein Datum ab dem 01.01.2027 sein.');
+  // The installer can work on a different date from commissioning. Only the former
+  // is the reference date for local instructions about when to file before installation.
+  const bernauPV =
+    operator === 'beu' && project === 'solar' && level === 'lv' && direction === 'feed' && change === 'new';
+  const installationDate = bernauPV && !empty(raw.installationDate) ? raw.installationDate : null;
+  if (installationDate && (!validDay(installationDate) || installationDate < MIN_DATE))
+    throw Error('Bitte für die Installation ein Datum ab dem 01.01.2027 angeben.');
+  if (installationDate && targetDate && installationDate > targetDate)
+    throw Error('Die Installation liegt nach der gewünschten Inbetriebnahme. Bitte beide Termine prüfen.');
   const req = {
+    ...(installationDate ? { installationDate } : {}),
     ...(mdRoute ? { mdRoute } : {}),
     ...(berlinSetup ? { berlinSetup } : {}),
     ...feedFacts(raw, project, direction, now),

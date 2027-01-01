@@ -103,6 +103,7 @@ export function projectHTML() {
  </details>
  <details class="billing-settings"><summary>Wunschtermin &amp; Kosten</summary>
  ${field('targetDate', 'Gewünschte Inbetriebnahme', 'type="date" min="2027-01-01"')}
+ ${field('installationDate', 'Geplante PV-Installation in Bernau ' + optional, 'type="date" min="2027-01-01"')}
  ${dropdown('billing', 'Abrechnungsebene für den Baukostenzuschuss', { auto: 'Noch offen', ...BILLING })}
  ${field('priceYear', 'Preisjahr', 'type="number" min="2027" max="9999" step="1" value="' + h(defaults.priceYear) + '"')}
  <p class="hint">Die Rechenhilfe nutzt nur ein geprüftes Preisblatt für das gewählte Jahr, den Betreiber und die richtige Leistungseinheit.</p>
@@ -204,6 +205,10 @@ export function projectControls(root) {
     }
     const op = operators.find((x) => x.id === el('operator').value);
     const groups = op?.localities;
+    visible(
+      'installationDate',
+      op?.id === 'beu' && p === 'solar' && dir === 'feed' && !inc && el('level').value === 'lv',
+    );
     showBerlinSetup();
     visible(
       'mdRoute',
@@ -307,6 +312,7 @@ export function projectControls(root) {
     );
   }
   function clearLocalPower() {
+    set('installationDate', '');
     set('berlinSetup', defaults.berlinSetup);
     set('mdRoute', defaults.mdRoute);
     set('feedArea', 'unknown');

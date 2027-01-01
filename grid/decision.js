@@ -12,7 +12,14 @@ import { routingFor } from './transfer.js';
 import { contextWorks } from './expansions.js';
 import { lookupRoutes } from './precheck.js';
 import { powerAt, convert, dayStatus, planningDay, validDay, MIN_DATE, quoteBKZ } from './power.js';
-import { explicitOperator, openInputs, number, directionsOf, normalizeProject } from './project.js';
+import {
+  explicitOperator,
+  openInputs,
+  number,
+  directionsOf,
+  normalizeProject,
+  formatDay,
+} from './project.js';
 
 export const METHODS = {
   repartition: 'Repartierung',
@@ -285,6 +292,16 @@ export function applicability(p, r) {
       else if (r.berlinSetup === 'other')
         missing.push('Den abweichenden Netzaufbau vor der Einreichung mit Stromnetz Berlin klären.');
     }
+  }
+  if (p.id === 'beu-pv-lv' && r.project === 'solar') {
+    const kw = convert(r.ratedPower, r.ratedUnit, 'kW');
+    const net = powerAt(r, 'kW', 'additional', 'feed');
+    if (r.direction === 'both')
+      missing.push('Der PV-Weg betrifft die Einspeisung. Zusätzlichen Bezug gesondert klären.');
+    if (r.combined !== 'yes' && net !== null && kw !== null && net > kw)
+      missing.push(
+        'Die Einspeisung übersteigt die installierte PV-Leistung. Weitere Erzeugung oder einen Speicher am Netzpunkt mit dem Fachbetrieb prüfen.',
+      );
   }
   if (p.operators.includes('sb') && e.projects?.includes(r.project))
     saarbrueckenNotes(p, r, reasons, missing);
@@ -614,7 +631,83 @@ export function procedurePhase(p, now = new Date()) {
 }
 // A pure power increase at this site needs fewer documents than construction work.
 // Preserve the original documents in the directory and derive a copy for a project.
-function projectProcedure(p, r) {
+// The operator publishes lead times in calendar weeks before installation.
+// They are neither statutory response periods nor an estimate of commissioning.
+export function filingLead(p, r, day) {
+  const lead = p.installationLead;
+  if (
+    p.id !== 'beu-pv-lv' ||
+    r.operator !== 'beu' ||
+    r.project !== 'solar' ||
+    !lead ||
+    lead.anchor !== 'installation' ||
+    lead.basis !== 'rated' ||
+    lead.unit !== 'kW'
+  )
+    return null;
+  const kw = convert(r.ratedPower, r.ratedUnit, lead.unit);
+  const band = kw !== null && kw > 0.8 && lead.bands.find((b) => kw <= b.upTo);
+  if (!band || !validDay(day)) return null;
+  const scheduled = r.installationDate;
+  const due = validDay(scheduled)
+    ? new Date(Date.parse(scheduled + 'T00:00:00Z') - band.weeks * 7 * 86400000).toISOString().slice(0, 10)
+    : null;
+  return {
+    weeks: band.weeks,
+    source: lead.source,
+    scheduled: due ? scheduled : null,
+    due: due && due >= MIN_DATE ? due : null,
+    passed: !!due && due < day,
+  };
+}
+
+function bernauPV(p, r, lead) {
+  const kw = convert(r.ratedPower, r.ratedUnit, 'kW');
+  const storage = r.combined !== 'no';
+  const forms = p.forms.filter((k) => storage || k !== 'beu-storage');
+  const formGuide = p.formGuide.filter((t) => forms.includes(t.source));
+  const documents = [...p.documents];
+  if (r.combined === 'yes')
+    documents.push('Datenblatt Stromspeicher samt ZEREZ-Angaben und Schutzkonzept ergänzen');
+  else if (storage)
+    documents.push(
+      'Klären, ob der Anschluss einen Speicher umfasst und dessen Datenblatt erforderlich ist',
+    );
+  if (lead) {
+    const prefix = lead.weeks + ' Wochen vor der Installation';
+    if (lead.passed)
+      documents.unshift(
+        'Der vorgesehene Vorlauf von ' +
+          lead.weeks +
+          ' Wochen ist unterschritten. Bearbeitung und Installationstermin mit dem Betreiber klären',
+      );
+    else if (lead.due)
+      documents.unshift(
+        'Unterlagen bis ' +
+          formatDay(lead.due) +
+          ' vorbereiten und einreichen · ' +
+          prefix +
+          ' laut Checkliste. Annahmezeiten prüfen',
+      );
+    else
+      documents.unshift(
+        'Laut Checkliste ' +
+          prefix +
+          ' einreichen. Bei bekanntem Installationstermin diesen unter „Vorhaben“ ergänzen',
+      );
+  } else if (kw > 100)
+    documents.unshift(
+      'Über 100 kWp nennt die Checkliste keinen Vorlauf für die Einreichung. Termin individuell bestätigen lassen',
+    );
+  if (kw !== null && kw <= 30)
+    documents.push(
+      'Bei bestehendem Grundstücksanschluss und höchstens 30 kW insgesamt die Antwortfrist von einem Monat ab Eingang des Anschlussbegehrens nach § 8 Abs. 7 EEG prüfen',
+    );
+  return { ...p, forms, formGuide, documents };
+}
+
+function projectProcedure(p, r, lead) {
+  if (p.id === 'beu-pv-lv') p = bernauPV(p, r, lead);
   if (p.id === 'dus-repart') {
     const technical =
       r.level === 'mv'
@@ -663,9 +756,14 @@ export function proceduresFor(grid, r, now = new Date()) {
       const fit = applicability(p, r);
       const schedule = procedurePhase(p, now);
       const proof = evidenceAt(p.sources, grid, day);
+      const lead =
+        fit.fit === 'possible' && proof.current && schedule.phase === 'guide'
+          ? filingLead(p, r, day)
+          : null;
       return {
         onDay: day,
-        profile: projectProcedure(p, r),
+        ...(lead ? { installationLead: lead } : {}),
+        profile: projectProcedure(p, r, lead),
         filing: fit.fit === 'outside' ? null : filingCheck(p, r),
         ...fit,
         ...schedule,
