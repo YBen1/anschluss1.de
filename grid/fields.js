@@ -21,6 +21,8 @@ const defaults = {
   aggregate: 'unknown',
   works: 'unknown',
   priorAllocation: 'unknown',
+  mdRoute: 'standard',
+  berlinSetup: 'unknown',
   combined: 'unknown',
   support: 'unknown',
   feedUnit: 'MW',
@@ -71,6 +73,8 @@ export function projectHTML() {
    '<p id="operator-basis" class="hint">Auswahl für die Vorprüfung. Die Zuständigkeit lässt sich im nächsten Schritt abfragen.</p>',
  )}
  ${wrap('locality', 'Ortsteil am Netzanschluss', '<select id="locality" aria-describedby="locality-help"><option value="">Ortsteil noch offen</option></select>', '<p id="locality-help" class="hint" aria-live="polite"></p>')}
+ ${dropdown('berlinSetup', 'Anschlusskonzept in Berlin', { unknown: 'Noch offen', ringOne: 'Offener 10-kV-Ring · 1 Transformator', ringMany: 'Offener 10-kV-Ring · mehrere Transformatoren', other: 'Anderer Netzaufbau' }, '<p class="hint">Nur für neue Anschlüsse bis 800 kVA. Das Netzkonzept mit dem Elektroplaner abgleichen.</p>')}
+ ${dropdown('mdRoute', 'Anmeldung in Magdeburg', { standard: 'Standardverfahren', simple: 'Vereinfachtes Verfahren bis 30 kW' }, '<p class="hint">Für die vereinfachte Anmeldung unter „Leistung &amp; Sonderfälle“ die maßgebliche Anlagenleistung eintragen. Im Zweifel zuerst den Fachbetrieb fragen.</p>')}
  ${dropdown('priorAllocation', 'Bewerbung für dieselbe Liegenschaft im NRM-Verfahren innerhalb der letzten fünf Jahre?', yesNo)}
  ${wrap('agreedSinceMW', 'Seit Beginn des Verfahrens vereinbarter Bezug (MW)', '<input id="agreedSinceMW" type="number" inputmode="decimal" min="0" max="1000" step="any" placeholder="Anteil offen" aria-describedby="agreed-since-hint">', '<p id="agreed-since-hint" class="hint">Nur den Anteil am bisherigen Bezug seit Einführung der Repartierung zählen. Lag der gesamte Bestand vor dem Verfahren, 0 eintragen. Im Zweifel leer lassen.</p>')}
  <details class="advanced-settings"><summary>Leistung &amp; Sonderfälle</summary>
@@ -200,6 +204,14 @@ export function projectControls(root) {
     }
     const op = operators.find((x) => x.id === el('operator').value);
     const groups = op?.localities;
+    showBerlinSetup();
+    visible(
+      'mdRoute',
+      op?.id === 'md' &&
+        el('level').value === 'lv' &&
+        !inc &&
+        (p === 'storage' || (dir !== 'draw' && ['solar', 'wind', 'generation'].includes(p))),
+    );
     visible('locality', Boolean(groups));
     const slug = el('locality').value.split(':')[1];
     const outside = Boolean(groups && Object.hasOwn(groups.excluded, slug));
@@ -280,7 +292,23 @@ export function projectControls(root) {
     for (const k of ['permitDate', 'awardBidDate', 'operationDate']) set(k, '');
     set('feedArea', 'unknown');
   }
+  function showBerlinSetup() {
+    const unit = el('unit').value;
+    const value = Number(el('power').value);
+    const above =
+      (['kVA', 'kW'].includes(unit) && value > 800) || (['MVA', 'MW'].includes(unit) && value > 0.8);
+    visible(
+      'berlinSetup',
+      el('operator').value === 'ber' &&
+        el('level').value === 'mv' &&
+        el('change').value === 'new' &&
+        el('direction').value !== 'feed' &&
+        !above,
+    );
+  }
   function clearLocalPower() {
+    set('berlinSetup', defaults.berlinSetup);
+    set('mdRoute', defaults.mdRoute);
     set('feedArea', 'unknown');
     set('generatorKW', '');
     set('maxActiveKW', '');
@@ -361,6 +389,8 @@ export function projectControls(root) {
         set('agreedSinceMW', '');
       if (['operator', 'direction', 'project', 'change', 'level'].includes(node.id)) clearLocalPower();
       if (['unit', 'direction', 'project', 'change'].includes(node.id)) set('pairedPower', '');
+      if (node.id === 'mdRoute' && node.value === 'simple' && !el('ratedPower').value)
+        el('ratedPower').closest('details').open = true;
       if (node.id === 'unit') {
         if (!el('feedPower').value) set('feedUnit', node.value);
         if (!el('existing').value) set('existingUnit', node.value);
@@ -368,6 +398,7 @@ export function projectControls(root) {
       refresh();
     });
   el('power').addEventListener('input', () => {
+    showBerlinSetup();
     if (el('pairedPower').value) set('pairedPower', '');
   });
   refresh();

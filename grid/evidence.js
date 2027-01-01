@@ -243,6 +243,7 @@ export function operatorPortal(grid, r) {
   return key;
 }
 export function applicationLinks(grid, x) {
+  if (x.profile.eligibility?.berlinPath && x.fit !== 'possible') return [];
   if (
     !x.proof.current ||
     x.blocked ||
@@ -266,6 +267,7 @@ const FORM_STAGE = {
 
 function guideMarkup(grid, x, links) {
   const p = x.profile;
+  if (p.eligibility?.berlinPath && x.fit !== 'possible') return '';
   const active = ['open', 'guide'].includes(x.phase) && !requiresHour(x);
   const advance = x.filing && ['schedule', 'future'].includes(x.phase);
   if (!p.formGuide || !x.proof.current || x.blocked || x.fit === 'outside' || (!active && !advance))

@@ -228,6 +228,22 @@ export function normalizeProject(raw, now = new Date()) {
       ? measurement(raw.generatorKW, 'kW', 'Wirkleistung des neuen Generators oder Wechselrichters', true)
       : null;
   const agreedSinceMW = agreedSinceStart(raw, operator, change, direction, existing, existingUnit);
+  const berlinSetup =
+    operator === 'ber' && level === 'mv' && change === 'new' && direction !== 'feed'
+      ? pick(
+          raw.berlinSetup,
+          ['unknown', 'ringOne', 'ringMany', 'other'],
+          'unknown',
+          'das Berliner Anschlusskonzept',
+        )
+      : null;
+  const mdRoute =
+    operator === 'md' &&
+    level === 'lv' &&
+    change === 'new' &&
+    (project === 'storage' || (direction !== 'draw' && ['solar', 'wind', 'generation'].includes(project)))
+      ? pick(raw.mdRoute, ['standard', 'simple'], 'standard', 'den Anmeldeweg in Magdeburg')
+      : null;
   const priorAllocation =
     operator === 'nrm'
       ? pick(
@@ -245,6 +261,8 @@ export function normalizeProject(raw, now = new Date()) {
   if (targetDate && (!validDay(targetDate) || targetDate < MIN_DATE))
     throw Error('Gewünschter Termin muss ein Datum ab dem 01.01.2027 sein.');
   const req = {
+    ...(mdRoute ? { mdRoute } : {}),
+    ...(berlinSetup ? { berlinSetup } : {}),
     ...feedFacts(raw, project, direction, now),
     power,
     unit,

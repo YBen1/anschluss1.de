@@ -198,6 +198,57 @@ export function applicability(p, r) {
   for (const test of e.reviewFor ?? []) {
     if (test.projects?.includes(r.project) || test.levels?.includes(r.level)) missing.push(test.note);
   }
+  // A lower bound can rule out a route. It is never a substitute for the
+  // requested apparent power or a positive qualification for a procedure.
+  if (e.berlinPath && r.change === 'new' && powerAt(r, 'kVA', 'total') == null) {
+    const active = powerAt(r, 'kW', 'total');
+    if (active != null && active > e.ceiling.value)
+      exclusions.push(
+        'Die Wirkleistung liegt schon über der Obergrenze. Vertragsleistung in kVA getrennt klären.',
+      );
+  }
+  if (e.berlinPath && e.berlinPath !== 'high' && r.change === 'new') {
+    const total = powerAt(r, 'kVA', 'total');
+    const ring = e.berlinPath === 'ring';
+    if (total != null && total <= 800) {
+      if (!r.berlinSetup || r.berlinSetup === 'unknown')
+        missing.push('Bei höchstens 800 kVA den Ring und die Transformatorzahl unter „Vorhaben“ ergänzen.');
+      else if (ring !== (r.berlinSetup === 'ringOne'))
+        exclusions.push(
+          ring
+            ? 'Das Portal setzt einen offenen 10-kV-Ring mit einem Transformator voraus.'
+            : 'Für diese Kombination aus offenem 10-kV-Ring, einem Transformator und Leistung gilt der Portalweg.',
+        );
+      else if (r.berlinSetup === 'other')
+        missing.push('Den abweichenden Netzaufbau vor der Einreichung mit Stromnetz Berlin klären.');
+    }
+  }
+  if (e.mdRoute && e.mdRoute !== (r.mdRoute || 'standard'))
+    exclusions.push(
+      e.mdRoute === 'simple'
+        ? 'Für das vereinfachte Verfahren in Magdeburg den Anmeldeweg unter „Vorhaben“ wechseln.'
+        : 'Das Standardverfahren bleibt wählbar. Bei Bedarf unter „Vorhaben“ umstellen.',
+    );
+  if (
+    p.operators.includes('md') &&
+    ['solar', 'wind', 'generation'].includes(r.project) &&
+    r.direction === 'draw'
+  )
+    exclusions.push('Für die Erzeugungsanlage die Einspeiseseite abgleichen.');
+  if (['md-feed-lv', 'md-simple-lv', 'md-feed-mv', 'md-generate-mv'].includes(p.id)) {
+    const plant = convert(r.ratedPower, r.ratedUnit, 'kW');
+    const exported = powerAt(r, 'kW', 'additional', 'feed');
+    if (r.combined === 'yes')
+      missing.push(
+        'Gemeinsamen Netzpunkt für Speicher und Erzeugung als Mischanlage mit dem Fachbetrieb prüfen.',
+      );
+    if (plant != null && exported != null && exported > plant)
+      missing.push(
+        'Die beantragte Einspeisung ist höher als die Anlagenleistung. Bezugspunkt und Ausbaustufe vor der Formularwahl prüfen.',
+      );
+    if (r.direction === 'both' && ['solar', 'wind', 'generation'].includes(r.project))
+      missing.push('Zusätzlichen Netzbezug und die Zuordnung als Mischanlage mit dem Betreiber klären.');
+  }
   if (e.scopeCheck) missing.push(e.scopeCheck);
   if (e.service) {
     if (r.service === 'granted') exclusions.push('Bestätigte Daseinsvorsorge gesondert prüfen.');
@@ -290,6 +341,8 @@ export function applicability(p, r) {
       missing.push(
         ORIGINS[limit.basis] + ' in ' + limit.unit + ' zur Prüfung der Zusatzbedingung ergänzen.',
       );
+    else if (e.berlinPath && e.berlinPath !== 'ring' && limit === e.ceiling && test.boundary)
+      missing.push('Bei genau 3,5 MVA den zuständigen Anmeldeweg bei Stromnetz Berlin bestätigen lassen.');
     else if (
       !test.pass &&
       limit === e.ceiling &&
@@ -497,6 +550,13 @@ export function procedurePhase(p, now = new Date()) {
 // A pure power increase at this site needs fewer documents than construction work.
 // Preserve the original documents in the directory and derive a copy for a project.
 function projectProcedure(p, r) {
+  if (p.id === 'ber-repart' && ['mv', 'hv'].includes(r.level)) {
+    const technical =
+      r.level === 'mv'
+        ? 'Mittelspannung · E.1, E.2 und gegebenenfalls E.8 nach 4110 vorbereiten'
+        : 'Hochspannung · E.1, E.2 und gegebenenfalls E.6 nach 4120, Pläne gemäß E.4 prüfen';
+    p = { ...p, documents: [...p.documents, technical] };
+  }
   if (p.formGuide) {
     // Keep applicationLinks, the text export and the visible suggestions in sync.
     const formGuide = p.formGuide.filter(
