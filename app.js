@@ -1,3 +1,4 @@
+import { isTabProject, projectStorage } from './grid/project-store.js';
 import { loadBoundary } from './boundary.js';
 import { buildBody, selfContainedReport, reportTemplate, reportDate } from './grid/report.js';
 import { sketchFrame } from './grid/sketch.js';
@@ -1137,12 +1138,12 @@ function persistedSettings() {
 function persistWorkspace() {
   if (!loaded || restoringProject) return;
   try {
-    localStorage.setItem(
+    projectStorage().setItem(
       storageKey,
       JSON.stringify({ version: 1, site, saved, comparisonMode, model, settings: persistedSettings() }),
     );
     $('clear-local-project').disabled = false;
-    $('local-save-status').textContent = 'Zuletzt lokal gespeichert.';
+    $('local-save-status').textContent = isTabProject() ? 'In diesem Tab gespeichert.' : 'Zuletzt lokal gespeichert.';
     return true;
   } catch {
     $('local-save-status').textContent = 'Lokales Speichern ist in diesem Browser nicht verfügbar.';
@@ -1151,7 +1152,7 @@ function persistWorkspace() {
 }
 function restoreWorkspace() {
   try {
-    const data = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    const data = JSON.parse(projectStorage().getItem(storageKey) || 'null');
     if (!data || data.version !== 1) return false;
     restoringProject = true;
     const s = data.settings || {};
@@ -1182,6 +1183,7 @@ function restoreWorkspace() {
         name: data.site.name || '',
         polygon: data.site.polygon || null,
         parcel: data.site.parcel || null,
+        selectionAddress: isTabProject() ? data.selectionAddress ?? null : null,
         zoom: true,
       });
       $('site-name').value = data.site.name || '';
@@ -1189,7 +1191,7 @@ function restoreWorkspace() {
     }
     if (saved.length) plannerUI.update();
     $('clear-local-project').disabled = !data.site && !saved.length;
-    $('local-save-status').textContent = 'Dieses Projekt wurde aus dem lokalen Browser-Speicher geladen.';
+    $('local-save-status').textContent = isTabProject() ? 'Planung in diesem Tab geöffnet.' : 'Dieses Projekt wurde aus dem lokalen Browser-Speicher geladen.';
     restoringProject = false;
     return true;
   } catch {
@@ -1200,7 +1202,7 @@ function restoreWorkspace() {
 }
 $('clear-local-project').onclick = () => {
   try {
-    localStorage.removeItem(storageKey);
+    projectStorage().removeItem(storageKey);
   } catch {
     toast('Lokalen Stand im Browser prüfen. Entfernen ist blockiert.');
     return;
@@ -1237,7 +1239,7 @@ $('clear-local-project').onclick = () => {
   $('compare-count').textContent = '0';
   $('save-site').disabled = true;
   $('clear-local-project').disabled = true;
-  $('local-save-status').textContent = 'Lokales Projekt gelöscht.';
+  $('local-save-status').textContent = isTabProject() ? 'Entwurf im Tab gelöscht.' : 'Lokales Projekt gelöscht.';
   plannerUI.update();
   showView('plan');
   document.dispatchEvent(new Event('planner:site'));

@@ -758,6 +758,53 @@ label.task {
 .proceed .row-title h3 {
   margin: 0;
 }
+.form-guide {
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+}
+.form-guide h4 {
+  margin: 0 0 7px;
+  font-size: 15px;
+}
+.form-guide ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--line);
+}
+.form-guide li {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  display: grid;
+  grid-template-columns: minmax(118px, 23%) minmax(0, 1fr);
+  gap: 12px;
+}
+.form-guide li > span {
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.55;
+}
+.form-guide a,
+.form-guide strong {
+  font-size: 14px;
+  line-height: 1.55;
+}
+.form-guide li p {
+  margin: 3px 0 0;
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+@media (max-width: 720px) {
+  .form-guide li {
+    display: block;
+  }
+  .form-guide li > span {
+    display: block;
+    margin-bottom: 2px;
+  }
+}
 .proceed > small {
   display: block;
   margin: 4px 0 9px;

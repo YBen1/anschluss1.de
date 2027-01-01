@@ -255,6 +255,43 @@ export function applicationLinks(grid, x) {
     (k) => k && currentLink(grid, k, x.onDay),
   );
 }
+const FORM_STAGE = {
+  start: 'Anmeldung',
+  technical: 'Technische Angaben',
+  check: 'Vorab klären',
+  voltage: 'Spannung prüfen',
+  later: 'Inbetriebnahme',
+  read: 'Information',
+};
+
+function guideMarkup(grid, x, links) {
+  const p = x.profile;
+  const active = ['open', 'guide'].includes(x.phase) && !requiresHour(x);
+  const advance = x.filing && ['schedule', 'future'].includes(x.phase);
+  if (!p.formGuide || !x.proof.current || x.blocked || x.fit === 'outside' || (!active && !advance))
+    return '';
+  const rows = p.formGuide.map((item) => {
+    const key = item.source;
+    const valid = currentLink(grid, key, x.onDay) && (links.includes(key) || p.sources.includes(key));
+    const title = grid.sources[key]?.title || 'Formular';
+    const name = valid ? source(grid, key, title) : '<strong>' + h(title) + '</strong>';
+    const help = valid
+      ? item.help
+      : 'Die Ausgabe muss erneut geprüft werden. Aktuelles Blatt beim Betreiber klären.';
+    return (
+      '<li><span>' +
+      h(valid ? FORM_STAGE[item.role] : 'Prüfung fällig') +
+      '</span><div>' +
+      name +
+      '<p>' +
+      h(help) +
+      '</p></div></li>'
+    );
+  });
+  if (!rows.length) return '';
+  const heading = advance ? 'Vorlagen zur Vorbereitung' : 'Welche Unterlagen passen?';
+  return '<div class="form-guide"><h4>' + heading + '</h4><ol>' + rows.join('') + '</ol></div>';
+}
 export function procedureHTML(grid, x, operator) {
   const links = applicationLinks(grid, x);
   const steps = filingSteps(x);
@@ -266,6 +303,7 @@ export function procedureHTML(grid, x, operator) {
     ['schedule', 'future'].includes(x.phase)
       ? (x.profile.forms ?? []).filter((k) => currentLink(grid, k, x.onDay))
       : [];
+  const guide = guideMarkup(grid, x, [...links, ...infoForms]);
   const p = x.profile,
     special = p.operatorSources?.[operator];
   const keep = special
@@ -290,7 +328,7 @@ export function procedureHTML(grid, x, operator) {
  ${list([...x.reasons, ...x.missing, ...x.exclusions])}</div>
  <p><strong>Nächster Schritt</strong> · ${h(x.routeGate || p.next)}</p>
  ${steps.length ? '<div class="filing-note"><strong>Mehrere Anfragen und Teilzuteilung</strong>' + list(steps) + source(grid, x.filing.source, x.filing.clause) + '</div>' : ''}
- ${infoForms.length ? '<div class="inline-links"><strong>Vorlagen zur Vorbereitung</strong> ' + infoForms.map((k) => source(grid, k, grid.sources[k].title)).join(' ') + '</div>' : ''}
+ ${!guide && infoForms.length ? '<div class="inline-links"><strong>Vorlagen zur Vorbereitung</strong> ' + infoForms.map((k) => source(grid, k, grid.sources[k].title)).join(' ') + '</div>' : ''}
  ${timeline(x.dated)}
  <details class="evidence"><summary>Vergabe, Nachweise &amp; Kosten</summary>
  <div class="reading"><p>${h(p.qualification)}</p>
@@ -298,9 +336,10 @@ export function procedureHTML(grid, x, operator) {
  ${def('Kosten oder Sicherheit', p.fees)}${def('Bindung und Verfall', p.reservation)}
  ${def('Bei Engpässen', p.alternative)}${p.contact ? def('Kontakt', p.contact) : ''}</dl>
  <h4>Erforderliche Unterlagen prüfen</h4>${list(p.documents)}</div></details>
+ ${guide}
  ${links.includes(p.entryLink) ? '<div class="inline-links">' + source(grid, p.entryLink, p.channel === 'form' ? 'Formular beim Betreiber ansehen' : 'Betreiberportal ansehen') + '</div>' : ''}
  ${
-   p.forms?.some((key) => links.includes(key))
+   !guide && p.forms?.some((key) => links.includes(key))
      ? '<div class="inline-links">' +
        p.forms
          .filter((key) => links.includes(key))

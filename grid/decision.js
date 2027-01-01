@@ -497,6 +497,16 @@ export function procedurePhase(p, now = new Date()) {
 // A pure power increase at this site needs fewer documents than construction work.
 // Preserve the original documents in the directory and derive a copy for a project.
 function projectProcedure(p, r) {
+  if (p.formGuide) {
+    // Keep applicationLinks, the text export and the visible suggestions in sync.
+    const formGuide = p.formGuide.filter(
+      (item) =>
+        (!item.projects || item.projects.includes(r.project)) &&
+        (!item.directions || item.directions.includes(r.direction)),
+    );
+    const forms = p.forms.filter((key) => formGuide.some((item) => item.source === key));
+    p = { ...p, forms, formGuide };
+  }
   if (!p.buildingDocuments || (r.change === 'increase' && r.works === 'no')) return p;
   const showCondition = r.change === 'increase' && r.works !== 'yes';
   const added = p.buildingDocuments.map((d) =>

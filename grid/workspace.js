@@ -1,3 +1,4 @@
+import { projectStorage } from './project-store.js';
 import { escapeHTML as h } from './markup.js';
 import { candidateRequest, omittedLocalFacts } from './candidate.js';
 import { projectLabel, formatDay, normalizeProject } from './project.js';
@@ -116,7 +117,7 @@ export function setupNetData({
   const localKey = 'anschluss1.tasks.v1';
   let cache = {};
   try {
-    const last = JSON.parse(localStorage.getItem(localKey) || '{}');
+    const last = JSON.parse(projectStorage().getItem(localKey) || '{}');
     if (last && typeof last === 'object' && !Array.isArray(last)) cache = last;
   } catch {}
   let taskKey = '',
@@ -133,7 +134,7 @@ export function setupNetData({
     try {
       cache[taskKey] = [...marked];
       cache = Object.fromEntries(Object.entries(cache).slice(-24));
-      localStorage.setItem(localKey, JSON.stringify(cache));
+      projectStorage().setItem(localKey, JSON.stringify(cache));
     } catch {
       toast('Häkchen nur in dieser Sitzung gespeichert.');
     }
@@ -194,7 +195,7 @@ export function setupNetData({
       return;
     }
     openDialog(worksheet.title, html);
-    worksheet.mount({ body, dialog, grid, result, isCurrent });
+    worksheet.mount({ body, dialog, grid, result, site, isCurrent });
   }
   function draft() {
     if (!grid || !request || !getSite()) return;
@@ -389,6 +390,8 @@ export function setupNetData({
     if (e.target.closest('[data-open-papers]')) forms('technical');
     if (e.target.closest('[data-main-papers]')) forms('forecast');
     if (e.target.closest('[data-open-scores]')) forms('evidence');
+    if (e.target.closest('[data-battery-portal]')) forms('battery');
+    if (e.target.closest('[data-plan-ramp]')) forms('ramp');
     if (e.target.closest('[data-edit-duration],[data-edit-total]')) {
       plannerUI.setStep('project');
       const field = $(e.target.closest('[data-edit-total]') ? 'aggregate' : 'duration');
@@ -417,7 +420,7 @@ export function setupNetData({
     marked.clear();
     request = null;
     try {
-      localStorage.removeItem(localKey);
+      projectStorage().removeItem(localKey);
     } catch {
       toast('Häkchen konnten nicht aus dem Browserspeicher entfernt werden.');
     }

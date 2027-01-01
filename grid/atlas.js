@@ -1,3 +1,4 @@
+import { projectStorage } from './project-store.js';
 import { candidateRequest, omittedLocalFacts } from './candidate.js';
 import { actionPath, nextStepsHTML } from './shortlist.js';
 import { scenarioOptions, comparisonChange, updateComparisonOptions } from './scenario.js';
@@ -534,7 +535,7 @@ export function createAtlas({ data, root, getRequest, getState, onAction }) {
     book = '',
     s;
   try {
-    lastSeen = Number(localStorage.getItem('anschluss1.grid.seen.v1')) || null;
+    lastSeen = Number(projectStorage().getItem('anschluss1.grid.seen.v1')) || null;
   } catch {}
   const adopt = () => {
     const v = getRequest();
@@ -588,7 +589,7 @@ export function createAtlas({ data, root, getRequest, getState, onAction }) {
     if (current === 'history') {
       body.innerHTML = activityHTML(data, lastSeen);
       try {
-        localStorage.setItem('anschluss1.grid.seen.v1', String(data.meta.version));
+        projectStorage().setItem('anschluss1.grid.seen.v1', String(data.meta.version));
         lastSeen = data.meta.version;
       } catch {}
     }
