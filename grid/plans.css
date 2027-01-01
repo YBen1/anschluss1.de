@@ -791,3 +791,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--active, #135c52);
 }
+
+.related-cases {list-style:none;padding:0;margin:0;}
+.related-cases li {padding:8px 0}
+.related-cases a {font-weight:550;display:inline-block;padding:3px 0;text-underline-offset:3px}
+.related-cases small {display:block;color:var(--quiet);font-size:13px;line-height:1.55}

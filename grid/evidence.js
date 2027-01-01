@@ -1,6 +1,8 @@
+import { caseLinks } from './related-cases.js';
 import { filingSteps } from './filing.js';
 import { advanceHTML } from './advance.js';
 import { networkSummary } from './expansion-summary.js';
+import { mapYearsHTML } from './map-years.js';
 import { timingHTML } from './durations.js';
 import { marketPrompt } from './markets.js';
 import { injectionHTML } from './injection.js';
@@ -344,12 +346,28 @@ export function capacityHTML(grid, result) {
       .join('')
   );
 }
+// An operator's default map may cover only one level or direction.
+// Never use it to bypass the filter of a more specific route.
+export function operatorMap(grid, r) {
+  const op = r.operator,
+    key = op?.map;
+  if (!key || r.outOfArea || r.levelConflict || key === op.portal || !currentLink(grid, key, r.day))
+    return null;
+  if (grid.prechecks?.some((x) => x.operator === op.id && x.link === key)) return null;
+  const entry = grid.access?.find((x) => x.operator === op.id && x.link === key);
+  if (!entry || entry.grade === 'unverified') return key;
+  if (entry.nextReview <= r.day || entry.observed > r.day || r.mapYears?.status === 'review') return null;
+  const levels = r.req?.level === 'auto' || entry.levels.includes(r.req?.level);
+  return levels && (r.req?.direction === 'both' || entry.directions.includes(r.req?.direction))
+    ? key
+    : null;
+}
 export function operatorHead(grid, r) {
   const op = r.operator;
   if (!op) return '';
   return `<div class="operator-id"><div><h3>${h(op.legal)}</h3><small>${h(op.area)} · ${h(op.mastr)}</small></div><div class="inline-links">
  ${operatorPortal(grid, r) ? source(grid, op.portal, grid.sources[op.portal].title) : ''}
- ${op.map && currentLink(grid, op.map, r.day) && !r.outOfArea && !r.levelConflict && op.map !== op.portal && !r.prechecks?.some((p) => p.route.link === op.map) ? source(grid, op.map, grid.sources[op.map].title) : ''}
+ ${operatorMap(grid, r) ? source(grid, op.map, grid.sources[op.map].title) : ''}
  ${source(grid, op.registry, 'Marktstammdatenregister')}</div></div>`;
 }
 export function indicatorHTML(grid, rows, day = planningDay()) {
@@ -442,11 +460,13 @@ export function assessmentHTML(grid, r) {
  ${r.transfer ? '<section class="operator-transfer"><h3>Antragsweg</h3><p>' + (r.transfer.canAddress ? h(r.transfer.summary) + ' ' : '') + h(r.transfer.note) + '</p>' + sources(grid, r.transfer.sources) + '</section>' : ''}
  ${event ? '<section class="next-bid"><h3>Bei geplanter Teilnahme</h3><p><strong>' + h(event.label) + '</strong><br>' + h(event.caption) + '</p><button class="text-button" data-project-market="' + h(event.track) + '">Ausschreibungen vergleichen →</button></section>' : ''}
  ${precheckHTML(grid, r)}
+ ${mapYearsHTML(r.mapYears, (keys) => sources(grid, keys))}
  ${localProcedures(grid, r)}
  <h3>${r.timePlan?.rough ? 'Zeitrahmen der Grobplanung' : r.timePlan && !r.timePlan.build ? 'Zeitrahmen des Verfahrens' : 'Inbetriebnahme'}</h3>
  ${timingHTML(r.timePlan, (keys) => sources(grid, keys))}
  <p>${r.req.targetDate ? 'Ihr Wunschdatum ist der ' + formatDay(r.req.targetDate) + '. ' : ''}Ein belastbarer Fertigstellungstermin liegt nicht vor. Antrags- und Antwortfristen sind getrennt von Planung, Beschaffung und Bau zu prüfen.</p>
  ${remaining.length ? '<h3>Offene Punkte</h3>' + list(remaining) : ''}
+ ${caseLinks(grid, r)}
  <h3>Recht und Technik</h3><p class="hint">Auswahl von Prüfpunkten für das Vorhaben. Besondere Voraussetzungen und Übergangsregeln am Original prüfen.</p>
  ${r.rules.map((x) => ruleHTML(grid, x)).join('')}</div>`;
 }

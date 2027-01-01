@@ -2,7 +2,7 @@ import { verifiedLink } from './markup.js';
 import { MIN_DATE } from './power.js';
 
 const REQUIRED =
-  'operators procedures capacity rules projects topics tariffs sources policies surveys statistics actors feeds indicators prechecks developments plans statutes publications markets durations access electrolysis expansions transfers'.split(
+  'operators procedures capacity rules projects topics tariffs sources policies surveys statistics actors feeds indicators prechecks developments plans statutes publications markets durations access electrolysis expansions transfers casebook'.split(
     ' ',
   );
 const corrupt = () => new Error('Der Datenstand ist unvollständig oder veraltet. Bitte neu laden.');

@@ -145,6 +145,7 @@ export function comparisonCard(grid, entry, opts, model, display) {
  <dl class="comp-rows">
  <div><dt>Verfahren</dt><dd>${h(f.title)}${f.source ? ' ' + source(grid, f.source, 'Quelle') : ''}</dd></div>
  <div><dt>Nächster Termin</dt><dd>${h(f.date)}<small>${h(f.timeNote)}</small></dd></div>
+ ${r.mapYears ? '<div><dt>Ausblick laut Verzeichnis</dt><dd>' + h(r.mapYears.period || 'Angaben offen') + '<small>' + h(r.mapYears.label) + ' · ' + h(r.mapYears.scope) + '. Kein Anschlusstermin.</small></dd></div>' : ''}
  ${r.timePlan?.build ? '<div><dt>Richtwert für Ausbau</dt><dd>' + h(r.timePlan.overview) + '<small>Ab Projektstart, zuzüglich Prüfung und Vorbereitung' + (r.timePlan.elapsed || r.timePlan.beforeOutlook?.length ? ' · Zieltermin prüfen' : '') + '</small></dd></div>' : ''}
  <div><dt>Freie Leistung am Ort</dt><dd>Unbestätigt<small>${f.zero ? 'Reguläre Runde · ' + h(f.zero) : r.held ? 'Derzeit keine neue Reservierung' : r.capacity.some((x) => x.context === 'archive') ? 'Älterer Hinweis verfügbar' : 'Netzprüfung erforderlich'}</small></dd></div>
  ${r.advance ? '<div><dt>' + h(r.advance.name) + '</dt><dd>' + (r.advance.net != null ? h(euro(r.advance.net)) + ' netto<small>Beispiel · ' + h(r.advance.stage) + ' · Anrechnung prüfen</small>' : 'Offen<small>' + h(r.advance.note) + '</small>') + '</dd></div>' : ''}

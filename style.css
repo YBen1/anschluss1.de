@@ -885,3 +885,21 @@ dialog #model-form .field-grid {
     break-after: avoid;
   }
 }
+
+/* Public case notes. Keep the one-piece wordmark and project actions intact. */
+.law-nav {text-decoration:none}
+@media(min-width:761px) and (max-width:1180px){
+  .header{gap:20px}
+  #main-nav{gap:clamp(12px,1.9vw,22px)}
+  .nav svg{display:none}
+  .nav{font-size:13px}
+}
+@media(min-width:761px) and (max-width:955px){
+  .header{gap:15px}
+  .header #export span{display:none}
+  .header #export{width:38px;min-width:38px;padding:0}
+}
+@media(min-width:761px) and (max-width:825px){
+  .brand {width:140px}
+  #main-nav{gap:13px}
+}

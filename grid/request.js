@@ -144,6 +144,7 @@ export function requestDraft(r, site) {
     'Planung: ' + projectLabel(req),
     'Vorgesehene Netzebene: ' + (LEVELS[req.level] || '[bitte geeignete Ebene vorschlagen]'),
   ];
+  if (r.mapYears) lines.push(r.mapYears.question);
   if (r.injection) lines.push(r.injection.question);
   if (r.checklist) lines.push(r.checklist.question);
   if (r.referral && r.referral.state !== 'below' && !r.outOfArea && !r.levelConflict)

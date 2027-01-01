@@ -1,6 +1,7 @@
 import { filingSteps } from './filing.js';
 import { advanceHTML } from './advance.js';
 import { networkSummary } from './expansion-summary.js';
+import { mapYearsHTML } from './map-years.js';
 import { timingHTML } from './durations.js';
 import { injectionHTML } from './injection.js';
 import { feedHTML } from './feed-view.js';
@@ -228,7 +229,7 @@ function sitePage(entry, index, grid, see, origin, marked) {
  ${r.charging ? '<p><b>Ladeeinrichtungen</b> · ' + h(r.charging.task) + see(r.charging.sources) + '</p>' : ''}
  ${r.referral && !conflict ? '<p><b>Nach der lokalen Prüfung</b> · ' + h(r.referral.reason) + ' · ' + h(r.referral.task) + (r.referral.example ? ' ' + h(r.referral.example) : '') + see([r.referral.source]) + '</p>' : ''}
  ${r.transfer && !conflict ? '<p><b>Antragsweg</b> · ' + h(r.transfer.note) + see(r.transfer.sources) + '</p>' : ''}
- ${routeBlock(r, see)}${proceedings(entry, grid, see)}
+ ${routeBlock(r, see)}${mapYearsHTML(r.mapYears, see)}${proceedings(entry, grid, see)}
  ${contextRows(r, see)}${networkSummary(r.works, see, true)}${advanceHTML(r.advance, see, euro)}${quoteBlock(r, see)}
  ${r.timePlan ? '<h3>Zeitrahmen</h3>' + timingHTML(r.timePlan, see) : ''}
  <p class="note">Der Termin für Planung, Bau und Inbetriebnahme ist offen. Antragsstichtage oder angekündigte Rückmeldungen ersetzen keine verbindliche Bauzeit.</p>

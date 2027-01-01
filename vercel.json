@@ -64,6 +64,10 @@
   ],
   "rewrites": [
     {
+      "source": "/recht",
+      "destination": "/recht.html"
+    },
+    {
       "source": "/wissen",
       "destination": "/wissen.html"
     },

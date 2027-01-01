@@ -119,13 +119,17 @@ function routeFor(route, req, proof) {
     pointCapacity: null,
   };
 }
-export function lookupRoutes(grid, req, proofFor) {
+export function lookupRoutes(grid, req, proofFor, procedures = []) {
   if (!explicitOperator(req)) return [];
   const dirs = directionsOf(req);
   return (grid.prechecks ?? [])
     .filter(
       (r) =>
         r.operator === req.operator &&
+        // A map for a defined procedure does not cover every project in the region.
+        (!r.procedure ||
+          (req.level !== 'auto' &&
+            procedures.some((p) => p.profile.id === r.procedure && p.fit === 'possible'))) &&
         (!r.newGenerationOnly ||
           (req.change === 'new' &&
             ['solar', 'wind', 'generation'].includes(req.project) &&

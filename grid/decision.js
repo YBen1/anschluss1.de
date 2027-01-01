@@ -2,6 +2,7 @@ import { filingCheck } from './filing.js';
 import { candidateRequest } from './candidate.js';
 import { advanceFor } from './advance.js';
 import { timePlan } from './durations.js';
+import { mapYearsFor } from './map-years.js';
 import { checklistFor } from './checklist.js';
 import { injectionFor } from './injection.js';
 import { assessFeed } from './feedlimit.js';
@@ -803,7 +804,9 @@ export function evaluate(grid, input, now = new Date(), context) {
   }
   const capacity = capacityFor(grid, req, procedures, day);
   const rules = rulesFor(grid, req, day);
-  const prechecks = operator ? lookupRoutes(grid, req, (keys) => evidenceAt(keys, grid, day)) : [];
+  const prechecks = operator
+    ? lookupRoutes(grid, req, (keys) => evidenceAt(keys, grid, day), applicable)
+    : [];
   const indicators = operator
     ? (grid.indicators ?? []).filter(
         (f) =>
@@ -990,6 +993,7 @@ export function evaluate(grid, input, now = new Date(), context) {
     (operator && req.level !== 'auto' && !operator.levels.includes(req.level))
   )
     applyLocationCheck(result, context?.state ?? null);
+  result.mapYears = mapYearsFor(grid, result, (ids) => evidenceAt(ids, grid, day));
   result.injection = injectionFor(result, (ids) => evidenceAt(ids, grid, day));
   result.checklist = checklistFor(result, (ids) => evidenceAt(ids, grid, day));
   const warnings = [result.injection, result.checklist].filter(Boolean);

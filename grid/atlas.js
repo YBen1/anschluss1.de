@@ -400,7 +400,7 @@ export function areaRows(data, s, now = new Date()) {
       const zero = r.zeroRound
         .map((x) => h(x.record.original) + ' ' + h(x.record.availability === 'fixed' ? 'fest' : 'flexibel'))
         .join(' · ');
-      return `<tr data-operator-row="${h(op.id)}"><td data-label="Betreiber"><strong>${h(op.name)}</strong><small>${h(op.area)}</small>${locality ? '<small>' + h(locality.places.join(', ')) + ' · ' + source(data, locality.source, 'Gebietshinweis') + ' · Netzpunkt bestätigen</small>' : ''}</td>
+      return `<tr data-operator-row="${h(op.id)}"><td data-label="Betreiber"><strong>${h(op.name)}</strong><small>${h(op.area)}</small>${locality ? '<small>' + h(locality.places.join(', ')) + ' · ' + source(data, locality.source, 'Gebietshinweis') + ' · Netzpunkt bestätigen</small>' : ''}${r.mapYears ? '<small>Kartenjahre laut Verzeichnis · ' + h(r.mapYears.scope) + (r.mapYears.period ? ' · ' + h(r.mapYears.period) : '') + '</small>' + (r.mapYears.status !== 'overview' ? '<span class="route-note">' + h(r.mapYears.label) + '</span>' : '') : ''}</td>
  <td data-label="Verfahren">${pill(GROUPS[group], group === 'checkFirst' ? 'ok' : group === 'alternative' ? 'caution' : '')}
  <small>${q ? h(title) : h(why)}</small>${r.injection?.rows.length ? '<span class="route-note">Einspeisung · ' + h(r.injection.voltage) + '<br>' + h(r.injection.rows.map((n) => (n.kind === 'direct' ? 'Direkt' : 'Teilnetz') + ' bis ' + number(n.max) + ' MVA').join(' · ')) + '</span>' : ''}${q?.missing.length ? '<small>' + h(q.missing[0]) + '</small>' : ''}${r.prechecks?.length ? '<span class="route-note">' + h(routeSummary(r)) + '</span>' : ''}</td>
  <td data-label="${openDeadline ? 'Antrag bis' : 'Nächster Termin'}">${deadline}</td>
@@ -605,6 +605,7 @@ export function createAtlas({ data, root, getRequest, getState, onAction }) {
             .map((o) => option(o.id, o.name, operator))
             .join('');
       body.innerHTML = `<section class="atlas-group"><h2>${law ? 'Recht und Technik' : 'Aktuelle Vergabewege'}</h2><p class="lead">${law ? 'Anwendungszeiträume ab 2027. Die Texte fassen projektbezogene Prüfschritte zusammen. Maßgeblich sind die Originalfassungen.' : 'Wählen Sie ein Verfahren, um Ihre Planung mit den veröffentlichten Kriterien abzugleichen. Folgefristen betreffen bereits gestellte Anträge.'}</p>
+    ${law ? '<p><a class="text-button" href="/recht" target="_blank" rel="noopener noreferrer">Rechtsprechung zu Vergabe, Ausbau und EEG ↗</a></p>' : ''}
     ${!law && planLink ? '<button class="text-button" data-screen="plans">← Zurück zu den Planungen</button>' : ''}
     ${!law && actorLink ? '<button class="text-button" data-screen="actors">← Zurück zur Betreibersuche</button>' : ''}
     <div class="directory-query ${law ? '' : 'with-window'}"><div><label for="grid-search">Suche</label><input id="grid-search" type="search" placeholder="${law ? 'Gesetz, Norm oder Thema' : 'Betreiber, Region oder Verfahren'}" value="${h(query)}"></div>
