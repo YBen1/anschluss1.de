@@ -9,12 +9,25 @@ const START = {
   closing: 'Ab Ende des Antragsfensters',
   allocation: 'Nach Zuteilung',
   receipt: 'Ab Antragseingang',
+  studyIssued: 'Ab Angebot der Kostenstudie',
+  connectionIssued: 'Ab verbindlichem Anschlussangebot',
   complete: 'Ab Eingang vollständiger Unterlagen',
   offer: 'Ab Datum des schriftlichen Angebots',
 };
-const SEQUENCE = ['application', 'allocation', 'offer', 'acceptance', 'rough', 'processing', 'commission'];
-const UNITS = { weeks: 'Wochen', months: 'Monate', years: 'Jahre' };
-const QUALITY = { about: 'ca. ', within: 'innerhalb von ', window: '', validity: '', orMore: '' };
+const SEQUENCE = [
+  'application',
+  'missing',
+  'connectionPoint',
+  'connectionOffer',
+  'allocation',
+  'offer',
+  'acceptance',
+  'rough',
+  'processing',
+  'commission',
+];
+const UNITS = { workingDays: 'Werktage', weeks: 'Wochen', months: 'Monate', years: 'Jahre' };
+const QUALITY = { about: 'ca. ', within: 'max. ', window: '', validity: '', orMore: '' };
 function timeLabel(record) {
   return (
     QUALITY[record.qualifier] +
@@ -106,8 +119,13 @@ export function timePlan(grid, result, check) {
     });
   }
   if (!rows.length && !due.size) return null;
+  // Two distinct contracts may both have an acceptance period. Do not rely on catalogue ID order.
+  const offerStep = (r) => ({ studyIssued: 1, connectionIssued: 2 })[r.entry.anchor] ?? 0;
   rows.sort(
-    (a, b) => SEQUENCE.indexOf(a.entry.stage) - SEQUENCE.indexOf(b.entry.stage) || a.months - b.months,
+    (a, b) =>
+      SEQUENCE.indexOf(a.entry.stage) - SEQUENCE.indexOf(b.entry.stage) ||
+      offerStep(a) - offerStep(b) ||
+      a.months - b.months,
   );
   const build = rows.filter((r) => r.months);
   const elapsed = build.some((r) => r.back?.period === 'past');
@@ -161,6 +179,10 @@ export function timePlan(grid, result, check) {
 
 export function timingQuestion(plan) {
   if (!plan) return '';
+  if (plan.rows?.some((r) => r.entry.stage === 'connectionPoint'))
+    return 'Welche Unterlagen müssen für die Stellungnahme zum Netzpunkt und später für das Angebot jeweils vollständig vorliegen? Bitte nennen Sie die beiden Startzeitpunkte.';
+  if (plan.rows?.some((r) => r.entry.anchor === 'studyIssued'))
+    return 'Ab welchem Datum gelten die getrennten Bindefristen für die Studie und das Anschlussangebot? Wie wird die Reservierungsgebühr angerechnet?';
   if (plan.rough)
     return 'Ab wann gilt unser Antrag als eingegangen? Welche Unterlagen benötigen Sie für die Grobplanung und wann können Sie Netzpunkt, Ausbaubedarf und Kosten benennen?';
   if (plan.outlook)

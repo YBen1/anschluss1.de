@@ -1,3 +1,4 @@
+import { filingSteps } from './filing.js';
 import { advanceHTML } from './advance.js';
 import { networkSummary } from './expansion-summary.js';
 import { timingHTML } from './durations.js';
@@ -215,6 +216,15 @@ export function applicationLinks(grid, x) {
 }
 export function procedureHTML(grid, x, operator) {
   const links = applicationLinks(grid, x);
+  const steps = filingSteps(x);
+  const infoForms =
+    x.filing &&
+    !x.blocked &&
+    x.proof.current &&
+    x.fit !== 'outside' &&
+    ['schedule', 'future'].includes(x.phase)
+      ? (x.profile.forms ?? []).filter((k) => currentLink(grid, k, x.onDay))
+      : [];
   const p = x.profile,
     special = p.operatorSources?.[operator];
   const keep = special
@@ -238,6 +248,8 @@ export function procedureHTML(grid, x, operator) {
  <div class="fit-note ${state}"><strong>${h(x.phase === 'hold' && x.fit === 'possible' ? 'Profil vom Hinweis betroffen' : FIT[x.fit])}</strong>
  ${list([...x.reasons, ...x.missing, ...x.exclusions])}</div>
  <p><strong>Nächster Schritt</strong> · ${h(p.next)}</p>
+ ${steps.length ? '<div class="filing-note"><strong>Mehrere Anfragen und Teilzuteilung</strong>' + list(steps) + source(grid, x.filing.source, x.filing.clause) + '</div>' : ''}
+ ${infoForms.length ? '<div class="inline-links"><strong>Vorlagen zur Vorbereitung</strong> ' + infoForms.map((k) => source(grid, k, grid.sources[k].title)).join(' ') + '</div>' : ''}
  ${timeline(x.dated)}
  <details class="evidence"><summary>Vergabe, Nachweise &amp; Kosten</summary>
  <div class="reading"><p>${h(p.qualification)}</p>

@@ -1,4 +1,6 @@
-import { candidateRequest, omittedLocalFacts, setDemand } from './candidate.js';
+import { candidateRequest, omittedLocalFacts } from './candidate.js';
+import { actionPath, nextStepsHTML } from './shortlist.js';
+import { scenarioOptions, comparisonChange, updateComparisonOptions } from './scenario.js';
 import { attachElectrolysis, planningSwitch } from './electrolysis-view.js';
 import { regionNames } from './regions.js';
 import { networkPanel, updateNetwork } from './expansion-view.js';
@@ -67,7 +69,6 @@ const groups = {
   topics: 'Behördenthemen',
   surveys: 'Erhebungen',
 };
-const rank = ['checkFirst', 'clarify', 'follow', 'alternative', 'unmatched'];
 const percent = (n) => (n == null ? 'Offen' : number(n, 1) + ' %');
 const quantity = (row, key = 'power') =>
   row?.[key] == null ? 'Offen' : number(row[key]) + ' ' + h(row[key === 'power' ? 'unit' : 'energyUnit']);
@@ -299,6 +300,8 @@ function areaSecondary(s) {
   const both = s.values.direction === 'both';
   const filter = {
     all: 'Alle Prüfwege',
+    window: 'Antragsfrist läuft',
+    guide: 'Anmeldeweg ohne Datumsangabe',
     day: 'Mit Tagesauskunft',
     quick: 'Mit Schnellprüfung',
     within: 'Abfragebereich passt',
@@ -306,14 +309,19 @@ function areaSecondary(s) {
     map: 'Mit Übersichtskarte',
     distance: 'Mit Entfernungsprüfung',
   };
-  return `<div class="extra-in" ${both ? '' : 'hidden'}><label for="area-feed-power">Einspeiseleistung</label><div class="power-field"><input type="number" step="any" min="0.000001" id="area-feed-power" placeholder="Offen" inputmode="decimal" value="${h(s.values.feedPower)}"><select id="area-feed-unit" aria-label="Einheit der Einspeisung">${options({ MW: 'MW', kW: 'kW', MVA: 'MVA', kVA: 'kVA' }, s.values.feedUnit ?? 'MW')}</select></div></div>
+  return `<div class="extra-in" ${both ? '' : 'hidden'}><label for="area-feed-power">Einspeiseleistung</label><div class="power-field"><input type="number" step="any" min="0.000001" id="area-feed-power" placeholder="Offen" inputmode="decimal" value="${h(s.values.feedPower)}"><select id="area-feed-unit" aria-label="Einheit der Einspeisung">${options({ MW: 'MW', kW: 'kW', MVA: 'MVA', kVA: 'kVA' }, s.values.feedUnit ?? 'MW')}</select></div>
+ <button class="text-button feed-copy" type="button" id="area-copy" ${!both || s.values.feedPower != null || !(Number(s.values.power) > 0) ? 'hidden' : ''}>Bezugswert übernehmen</button></div>
  <div class="extra-in" ${['storage', 'mixed'].includes(s.values.project) ? '' : 'hidden'}><label for="area-energy">Speicherinhalt (MWh)</label><input id="area-energy" type="number" step="any" inputmode="decimal" min="0.000001" placeholder="Offen" value="${h(s.values.energyMWh)}"></div>
  <div class="area-place"><label for="area-place">Ort oder Betreiber</label><input id="area-place" type="search" placeholder="Ortsteil, Name, SNB…" autocomplete="off" spellcheck="false" maxlength="96" aria-controls="scenario-results" value="${h(s.place || '')}"></div>
- <div class="compare-route"><label for="area-route">Vorabfrage</label><select id="area-route">${options(filter, s.route || 'all')}</select></div>`;
+ <div class="compare-route"><label for="area-route">Prüfweg filtern</label><select id="area-route">${options(filter, s.route || 'all')}</select></div>`;
 }
-export function fitsView({ result }, filter) {
+export function fitsView(row, filter) {
+  const { result } = row;
   const a = result.prechecks ?? [];
   switch (filter) {
+    case 'window':
+    case 'guide':
+      return actionPath(row)?.kind === filter;
     case 'quick':
     case 'day':
     case 'map':
@@ -345,6 +353,7 @@ export function areaPanel(s) {
  <div><label for="area-level">Anschlussebene</label><select id="area-level">${options({ auto: 'Alle Ebenen', ...LEVELS }, s.values.level)}</select></div>
  <div><label for="area-power" id="area-power-label">Anschlussleistung</label><div class="power-field"><input type="number" step="any" min="0.000001" id="area-power" inputmode="decimal" value="${h(s.values.power)}"><select id="area-unit" aria-label="Leistungseinheit im Vergleich">${options({ MW: 'MW', MVA: 'MVA', kW: 'kW', kVA: 'kVA' }, s.values.unit)}</select></div></div>
  ${areaSecondary(s)}
+ ${scenarioOptions(s.values)}
  </div>
  <div id="scenario-results"></div></section>`;
 }
@@ -376,7 +385,8 @@ export function areaRows(data, s, now = new Date()) {
   const rows = results
     .map(({ op, group, why, result: r }) => {
       const locality = areas.included.get(op.id);
-      const next = r.upcoming[0]?.event;
+      const openDeadline = actionPath({ op, group, result: r })?.event;
+      const next = openDeadline ?? r.upcoming[0]?.event;
       const deadline = next
         ? `<strong>${h(eventTime(next))}</strong><small>${h(EVENT_KINDS[next.kind] || 'Termin')} · ${h(next.label)}</small>`
         : '<span>Offen</span>';
@@ -393,7 +403,7 @@ export function areaRows(data, s, now = new Date()) {
       return `<tr data-operator-row="${h(op.id)}"><td data-label="Betreiber"><strong>${h(op.name)}</strong><small>${h(op.area)}</small>${locality ? '<small>' + h(locality.places.join(', ')) + ' · ' + source(data, locality.source, 'Gebietshinweis') + ' · Netzpunkt bestätigen</small>' : ''}</td>
  <td data-label="Verfahren">${pill(GROUPS[group], group === 'checkFirst' ? 'ok' : group === 'alternative' ? 'caution' : '')}
  <small>${q ? h(title) : h(why)}</small>${q?.missing.length ? '<small>' + h(q.missing[0]) + '</small>' : ''}${r.prechecks?.length ? '<span class="route-note">' + h(routeSummary(r)) + '</span>' : ''}</td>
- <td data-label="Nächster Termin">${deadline}</td>
+ <td data-label="${openDeadline ? 'Antrag bis' : 'Nächster Termin'}">${deadline}</td>
  <td data-label="Vergabe & Ort"><strong>${r.held ? 'Reservierungsstopp' : zero || (submitted ? h(submitted.original) + ' · Antragsfrist vorbei' : 'Offen')}</strong><small>${r.holds.length ? 'Status aktuell prüfen' : zero ? 'Nur diese regionale Runde' : submitted ? 'Regionale Runde ' + h(submitted.closedRound.year) + (submitted.availability === 'flexible' ? ' · flexibel' : ' · fest') + '. Restmenge offen.' : facts.length ? 'Bedingungen prüfen' : r.capacity.length ? 'Nur frühere Karte' : 'Keine Standortzusage'}</small></td>
  <td><button class="text-button" data-operator="${h(op.id)}" aria-label="${h(op.name)} im Detail prüfen">Details →</button></td></tr>`;
     })
@@ -402,7 +412,13 @@ export function areaRows(data, s, now = new Date()) {
   const isStorage = req.project === 'storage' || req.project === 'mixed';
   const assumptions = [
     req.change === 'increase' ? 'Erhöhung' : 'Neuanschluss',
-    req.duration === 'permanent' ? 'Daueranschluss' : '',
+    req.duration === 'permanent'
+      ? 'Daueranschluss'
+      : req.duration === 'temporary'
+        ? 'Befristet' + (req.durationMonths ? ' · ' + number(req.durationMonths) + ' Monate' : '')
+        : '',
+    req.targetDate ? 'Wunsch ' + formatDay(req.targetDate) : '',
+    req.combined === 'yes' ? 'Gemeinsamer Netzpunkt' : '',
     req.service === 'ordinary' ? 'reguläres Projekt' : '',
     req.aggregate === 'yes' ? 'zusammengefasster Bedarf' : '',
     isStorage
@@ -424,8 +440,9 @@ export function areaRows(data, s, now = new Date()) {
  ${s.omitted?.length ? '<p class="hint">Nur im bisherigen Planer berücksichtigt · ' + h(s.omitted.join(', ')) + '. Diese Angaben werden nicht auf andere Standorte übertragen.</p>' : ''}
  ${warnings}
  ${changeHTML(data, changes)}
+ ${nextStepsHTML(results, s.route || 'all')}
  <div class="table-caption"><h3 role="status" aria-live="polite">${results.length}${s.place?.trim() || (s.route && s.route !== 'all') ? ' von ' + all.length : ''} Netzbetreiber im Pilotbestand</h3><span>Sortierung nach Prüfweg, dann Name</span></div>
- ${results.length ? table('Verfahrensvergleich', ['Netzbetreiber', 'Verfahrensstand', 'Nächster Termin', 'Vergabemenge', 'Details'], rows) : empty(helper || (all.length ? 'Kein Betreiber passt zum Filter für Vorabfragen. Wählen Sie „Alle Prüfwege“, um auch andere Anmeldewege zu sehen.' : 'Für diese Region und Netzebene liegt im Pilotbestand kein Betreiberprofil vor. Die Zuständigkeit direkt am Standort klären.'))}
+ ${results.length ? table('Verfahrensvergleich', ['Netzbetreiber', 'Verfahrensstand', 'Frist oder Termin', 'Vergabemenge', 'Details'], rows) : empty(helper || (all.length ? 'Kein Betreiber passt zum ausgewählten Prüfweg. Wählen Sie „Alle Prüfwege“, um auch andere Anmeldewege zu sehen.' : 'Für diese Region und Netzebene liegt im Pilotbestand kein Betreiberprofil vor. Die Zuständigkeit direkt am Standort klären.'))}
  <p class="hint">Vorabfragen belegen keine freie Leistung. Fehlende Mengen sind unbekannt. Betreiberfristen können auch reine Rückmeldetermine sein. Geschlossene Netze sind ausgeblendet. Weitere Betreiber sind möglich.</p>`;
 }
 export function procedureRows(grid, query = '', operator = '', now = new Date(), when = 'all') {
@@ -684,12 +701,14 @@ export function createAtlas({ data, root, getRequest, getState, onAction }) {
     if (el.id === 'area-feed-power' || el.id === 'area-energy') {
       if (el.id === 'area-feed-power') s.values.feedUnit ??= 'MW';
       s.values[el.id === 'area-feed-power' ? 'feedPower' : 'energyMWh'] = el.value || null;
+      if (el.id === 'area-feed-power') updateComparisonOptions(root, s.values);
       renderScenario();
     }
-    if (el.id === 'area-power') {
-      s.values = setDemand(s.values, 'power', el.value);
+    if (
+      ['area-power', 'area-paired', 'area-months', 'area-target'].includes(el.id) &&
+      comparisonChange(root, s, el.id, el.value)
+    )
       renderScenario();
-    }
   });
   function switchArea(tab) {
     const returning = actorLink && tab === 'actors';
@@ -763,14 +782,20 @@ export function createAtlas({ data, root, getRequest, getState, onAction }) {
       s.values.feedUnit = value;
       renderScenario();
     }
+    if (
+      ['area-storage', 'area-combined', 'area-duration', 'area-service', 'area-aggregate'].includes(id) &&
+      comparisonChange(root, s, id, value)
+    ) {
+      renderScenario();
+      return;
+    }
     if (id === 'area-route') {
       s.route = value;
       renderScenario();
     }
     if (id === 'area-unit') {
       if (s.values.direction === 'both') s.values.feedUnit ??= 'MW';
-      s.values = setDemand(s.values, 'unit', value);
-      renderScenario();
+      if (comparisonChange(root, s, id, value)) renderScenario();
     }
     if (id === 'area-state') {
       s.state = value;
@@ -800,6 +825,7 @@ export function createAtlas({ data, root, getRequest, getState, onAction }) {
         value,
       );
       root.querySelector('#area-energy').value = '';
+      updateComparisonOptions(root, s.values);
       renderScenario();
     }
   });
@@ -910,6 +936,31 @@ export function createAtlas({ data, root, getRequest, getState, onAction }) {
     }
     if (d.screen) {
       switchArea(d.screen);
+      return;
+    }
+    if (d.routeFilter) {
+      const filter = root.querySelector('#area-route');
+      filter.value = d.routeFilter;
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+      filter.focus();
+      return;
+    }
+    if (d.need) {
+      const field = root.querySelector('#area-' + d.need);
+      if (field) {
+        const fold = field.closest('details');
+        if (fold) fold.open = true;
+        field.focus({ preventScroll: true });
+        field.scrollIntoView({ block: 'center' });
+      }
+      return;
+    }
+    if (d.openResult) {
+      onAction({ operator: d.openResult, scenario: s });
+      return;
+    }
+    if (b.id === 'area-copy') {
+      if (comparisonChange(root, s, b.id)) renderScenario();
       return;
     }
     if (d.scenario) {

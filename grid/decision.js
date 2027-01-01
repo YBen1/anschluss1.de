@@ -1,3 +1,4 @@
+import { filingCheck } from './filing.js';
 import { candidateRequest } from './candidate.js';
 import { advanceFor } from './advance.js';
 import { timePlan } from './durations.js';
@@ -286,10 +287,23 @@ export function applicability(p, r) {
       missing.push(
         ORIGINS[limit.basis] + ' in ' + limit.unit + ' zur Prüfung der Zusatzbedingung ergänzen.',
       );
-    else if (!test.pass)
+    else if (
+      !test.pass &&
+      limit === e.ceiling &&
+      e.reviewIncrease &&
+      r.change === 'increase' &&
+      limit.basis === 'total' &&
+      thresholdResult({ ...limit, basis: 'additional' }, r)?.pass === true
+    ) {
+      missing.push(
+        'Der Zuwachs allein liegt im Bereich, der Gesamtbedarf erreicht die Obergrenze. Maßgebliche Leistung beim Betreiber bestätigen.',
+      );
+    } else if (!test.pass)
       exclusions.push(
         limit === e.ceiling
-          ? 'Obergrenze dieses Verfahrens überschritten.'
+          ? limit.op === 'lt'
+            ? 'Obergrenze dieses Verfahrens erreicht oder überschritten.'
+            : 'Obergrenze dieses Verfahrens überschritten.'
           : 'Erhöhung für die Teilnahme zu klein.',
       );
   }
@@ -498,6 +512,7 @@ export function proceduresFor(grid, r, now = new Date()) {
       return {
         onDay: day,
         profile: projectProcedure(p, r),
+        filing: fit.fit === 'outside' ? null : filingCheck(p, r),
         ...fit,
         ...schedule,
         proof,

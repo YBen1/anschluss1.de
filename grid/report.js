@@ -1,3 +1,4 @@
+import { filingSteps } from './filing.js';
 import { advanceHTML } from './advance.js';
 import { networkSummary } from './expansion-summary.js';
 import { timingHTML } from './durations.js';
@@ -102,7 +103,7 @@ function proceedings(item, grid, see) {
       const refs = override
         ? p.sources.filter((k) => k === override || !Object.values(p.operatorSources).includes(k))
         : p.sources;
-      const explanation = unique([...q.reasons, ...q.missing]);
+      const explanation = unique([...q.reasons, ...q.missing, ...filingSteps(q)]);
       return `<article class="process"><h3>${h(p.title)}${see([...refs, ...applicationLinks(grid, q)])}</h3>
   <p class="meta">${h(METHODS[p.method])} · ${h(applicationLabel(q))} · ${q.fit === 'possible' ? 'Profil passt zur Eingabe' : 'Zuordnung klären'}${!q.proof.current ? ' · Quelle erneut prüfen' : ''}</p>
   <p>${h(p.summary)}</p>${list(explanation)}

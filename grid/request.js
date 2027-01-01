@@ -1,3 +1,4 @@
+import { filingSteps, questionsForFiling } from './filing.js';
 import { timingQuestion } from './durations.js';
 import { PROJECT_TYPES, projectLabel, formatDay, number } from './project.js';
 import { LEVELS } from './power.js';
@@ -100,8 +101,8 @@ export function tasksFor(r) {
   for (const p of r.outOfArea || r.levelConflict ? [] : r.applicable)
     sections.push({
       title: p.profile.title + (p.fit === 'clarify' ? ' · falls einschlägig' : ''),
-      items: p.profile.documents,
-      source: p.profile.operatorSources?.[r.operator?.id] ?? p.profile.sources[0],
+      items: [...filingSteps(p), ...p.profile.documents],
+      source: p.filing?.source ?? p.profile.operatorSources?.[r.operator?.id] ?? p.profile.sources[0],
     });
   sections.push({ title: 'Offene Prüfschritte', items: r.tasks });
   return sections.filter((s) => s.items.length);
@@ -201,6 +202,7 @@ export function requestDraft(r, site) {
     lines.push(
       'Bitte teilen Sie uns mit, welche Vorprüfung Sie an der genannten Leistungsgrenze verlangen und wie der Nachweis zu erbringen ist.',
     );
+  lines.push(...questionsForFiling(r));
   if (req.redundancy === 'n1') lines.push('Wir wünschen eine Prüfung der N−1-Versorgung.');
   if (req.duration === 'temporary')
     lines.push(
