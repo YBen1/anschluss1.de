@@ -179,6 +179,66 @@ function allowedByException(code, r, eligibility) {
       return false;
   }
 }
+// The consumption threshold assigns a priority procedure. It cannot determine
+// the voltage of a storage system, the feed-in route or a capacity allocation.
+function saarbrueckenNotes(p, r, reasons, missing) {
+  if (r.operator !== 'sb' || !p.operators.includes('sb') || !p.levels.includes(r.level)) return;
+  if (r.change === 'increase')
+    reasons.push(
+      'Für die 1-MW-Grenze zählen die vertragliche Bezugsleistung und der beantragte Zuwachs zusammen.',
+    );
+  if (r.level === 'mv') {
+    if (r.targetDate && r.targetDate > '2027-09-30')
+      reasons.push(
+        'Der geplante Termin liegt hinter der örtlichen Übergangsfrist. Die aktuelle TAB Mittelspannung abgleichen.',
+      );
+    else
+      reasons.push(
+        'Für die frühere örtliche TAB sind die vollständige E.4 bis 30.03.2027 und die Inbetriebnahme bis 30.09.2027 gemeinsam nachzuweisen.',
+      );
+  }
+  if (r.project === 'datacenter')
+    reasons.push(
+      'Der Betreiber nennt Rechenzentren an fünfter Stelle. Das ist keine Aussage zur Wartezeit.',
+    );
+  if (r.project !== 'storage') return;
+  if (r.direction !== 'both' || r.feedPower == null)
+    missing.push(
+      'Einspeisung getrennt angeben oder das Anschlusskonzept ohne Einspeisung mit dem Betreiber klären.',
+    );
+  if (r.combined === 'yes')
+    missing.push(
+      'Bei gemeinsamem Netzpunkt die Rolle als Großbatterie oder Mischanlage und die maßgebliche Leistung klären.',
+    );
+  const rated = convert(r.ratedPower, r.ratedUnit, 'MW');
+  const consumption = powerAt(r, 'MW', 'total');
+  const injection = powerAt(r, 'MW', 'additional', 'feed');
+  if (rated == null)
+    missing.push('Systemleistung des Speichers in MW ergänzen und für die Unterlagen bestätigen lassen.');
+  // A mismatch or a split across ranges needs confirmation by the operator.
+  // Never infer an installed rating from a contract, a C-rate or stored energy.
+  if (rated != null && rated > 30 !== (r.level === 'hv'))
+    missing.push(
+      'Über 30 MW ist ein eigener Hochspannungsweg genannt. Systemleistung und Anschlussebene beim Betreiber abgleichen.',
+    );
+  if (
+    rated != null &&
+    (rated < 1 ||
+      (r.change === 'new' &&
+        ((consumption != null && consumption > rated) || (injection != null && injection > rated))))
+  )
+    missing.push(
+      'Vertragswerte, Leistungsumfang der Großbatterie und Nebenverbraucher stimmen nicht eindeutig überein. Vorlagen bestätigen lassen.',
+    );
+  if (r.change === 'increase')
+    missing.push(
+      'Der Bestand zählt für die Priorisierung mit. Vor der Formularauswahl klären, welche Speicherdaten nur den Ausbau betreffen.',
+    );
+  reasons.push(
+    'Der Betreiber nennt Großbatterien in Gruppe 6. Betriebsweise und Einordnung gesondert klären. Die Einspeisung ist zusätzlich zu prüfen.',
+  );
+}
+
 export function applicability(p, r) {
   const e = p.eligibility;
   const reasons = [],
@@ -226,6 +286,8 @@ export function applicability(p, r) {
         missing.push('Den abweichenden Netzaufbau vor der Einreichung mit Stromnetz Berlin klären.');
     }
   }
+  if (p.operators.includes('sb') && e.projects?.includes(r.project))
+    saarbrueckenNotes(p, r, reasons, missing);
   if (e.mdRoute && e.mdRoute !== (r.mdRoute || 'standard'))
     exclusions.push(
       e.mdRoute === 'simple'

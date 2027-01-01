@@ -398,10 +398,31 @@ export function setupNetData({
     if (e.target.closest('[data-ed-battery]')) forms('edis');
     if (e.target.closest('[data-dus-start]')) forms('balance');
     if (e.target.closest('[data-plan-ramp]')) forms('ramp');
-    if (e.target.closest('[data-edit-duration],[data-edit-total]')) {
+    const edit = e.target.closest('[data-edit-duration],[data-edit-total],[data-edit-spec]');
+    if (edit) {
+      const fieldId = edit.hasAttribute('data-edit-total')
+        ? 'aggregate'
+        : edit.hasAttribute('data-edit-duration')
+          ? 'duration'
+          : edit.dataset.editSpec;
+      if (
+        ![
+          'aggregate',
+          'duration',
+          'combined',
+          'storage',
+          'ratedPower',
+          'feedPower',
+          'pairedPower',
+          'level',
+        ].includes(fieldId)
+      )
+        return;
+      const field = $(fieldId);
+      if (!field || field.closest('[data-row][hidden]')) return;
       plannerUI.setStep('project');
-      const field = $(e.target.closest('[data-edit-total]') ? 'aggregate' : 'duration');
-      field.closest('details').open = true;
+      const group = field.closest('details');
+      if (group) group.open = true;
       field.focus({ preventScroll: true });
       field.scrollIntoView({ block: 'center' });
     }

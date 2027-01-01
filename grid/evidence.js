@@ -291,7 +291,11 @@ function guideMarkup(grid, x, links) {
     );
   });
   if (!rows.length) return '';
-  const heading = advance ? 'Vorlagen zur Vorbereitung' : 'Welche Unterlagen passen?';
+  const heading = advance
+    ? 'Vorlagen zur Vorbereitung'
+    : x.fit === 'clarify'
+      ? 'Unterlagen nach Klärung'
+      : 'Welche Unterlagen passen?';
   return '<div class="form-guide"><h4>' + heading + '</h4><ol>' + rows.join('') + '</ol></div>';
 }
 export function procedureHTML(grid, x, operator) {
@@ -321,12 +325,19 @@ export function procedureHTML(grid, x, operator) {
           ['guide', 'open'].includes(x.phase)
         ? 'ok'
         : 'caution';
+  let fitLabel = FIT[x.fit];
+  if (x.fit === 'possible') {
+    if (x.phase === 'hold') fitLabel = 'Profil vom Hinweis betroffen';
+    else if (!x.proof.current) fitLabel = 'Voraussetzungen erneut prüfen';
+    else if (p.operators?.includes('sb') && p.method === 'criteria')
+      fitLabel = 'Schwelle für Priorisierung erreicht';
+  }
   return `<section class="proceed">
  <div class="row-title"><h3>${h(p.title)}</h3>${pill(applicationLabel(x), state)}</div>
  <small>${h(METHODS[p.method])} · ${h(levelsText(p.levels))}</small>
  <p>${h(p.summary)}</p>
  ${!x.proof.current ? '<p class="notice warn">Erneute Quellenprüfung fällig. Frist vor der Antragstellung bestätigen.</p>' : ''}
- <div class="fit-note ${state}"><strong>${h(x.phase === 'hold' && x.fit === 'possible' ? 'Profil vom Hinweis betroffen' : FIT[x.fit])}</strong>
+ <div class="fit-note ${state}"><strong>${h(fitLabel)}</strong>
  ${list([...x.reasons, ...x.missing, ...x.exclusions])}</div>
  <p><strong>Nächster Schritt</strong> · ${h(x.routeGate || p.next)}</p>
  ${steps.length ? '<div class="filing-note"><strong>Mehrere Anfragen und Teilzuteilung</strong>' + list(steps) + source(grid, x.filing.source, x.filing.clause) + '</div>' : ''}
