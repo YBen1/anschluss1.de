@@ -107,7 +107,71 @@ export function tasksFor(r) {
   sections.push({ title: 'Offene Prüfschritte', items: r.tasks });
   return sections.filter((s) => s.items.length);
 }
-export function requestDraft(r, site) {
+// If the operator rejects preliminary enquiries, keep an internal preparation
+// list even when the evidence is due for review.
+export function draftMode(r) {
+  const match =
+    r.operator?.id === 'dui' &&
+    r.req?.project === 'storage' &&
+    !r.outOfArea &&
+    !r.levelConflict &&
+    r.locality?.canAddress !== false &&
+    r.transfer?.canAddress !== false &&
+    r.applicable?.some((x) => x.profile.id === 'dui-storage' && x.fit !== 'outside');
+  if (match)
+    return {
+      kind: 'list',
+      title: 'Arbeitsliste für den Speicheranschluss',
+      button: 'Anmeldeliste vorbereiten →',
+      filename: 'Anmeldeliste',
+      hint: 'Netze Duisburg bearbeitet in diesem Speicherverfahren keine Vorabanfragen. Diese Liste dient nur Ihrer Vorbereitung.',
+    };
+  return {
+    kind: 'letter',
+    title: 'Unverbindliche Voranfrage',
+    button: 'Voranfrage entwerfen →',
+    filename: 'Voranfrage',
+    hint: 'Textentwurf mit Platzhaltern. Die Anwendung versendet keine Anfrage und erteilt keinen Auftrag.',
+  };
+}
+
+function preparationNote(r, site, mode, grid) {
+  const selected = r.applicable.find((x) => x.profile.id === 'dui-storage');
+  const current = selected.proof?.current === true;
+  const label = String(site.name ?? '')
+    .replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' ')
+    .trim();
+  const lines = [
+    'INTERNE ARBEITSLISTE · NETZE DUISBURG · BATTERIESPEICHER',
+    'Planungsstand · ' + r.day,
+    'Standort · ' + (label || '[Grundstück ergänzen]'),
+    'Vorhaben · ' + projectLabel(r.req),
+    'Eingangsweg und Leistungsgrenze sind vor der Abgabe zu bestätigen.',
+    mode.hint,
+    '',
+    'ZUERST KLÄREN',
+    ...(!current ? ['[ ] Betreiberangaben und aktuelle Ausgabe neu prüfen.'] : []),
+    ...selected.missing.map((line) => '[ ] ' + line),
+    ...r.applicable
+      .filter((x) => x !== selected)
+      .map((x) => '[ ] Andere mögliche Zuordnung prüfen · ' + x.profile.title),
+    '',
+    'UNTERLAGEN ZUM ABGLEICH',
+    ...selected.profile.documents.map((line) => '[ ] ' + line),
+  ];
+  if (current)
+    lines.push('', 'Kosten und Fristbeginn prüfen', selected.profile.fees, selected.profile.reservation);
+  const links = selected.profile.sources
+    .filter((k) => ['dui-battery', 'tar-mv-current', 'tar-mv-transition'].includes(k))
+    .map((k) => grid?.sources?.[k])
+    .filter((x) => x?.url);
+  if (links.length) lines.push('', 'Fundstellen', ...links.map((x) => x.title + ' · ' + x.url));
+  return lines.join('\n');
+}
+
+export function requestDraft(r, site, grid) {
+  const mode = draftMode(r);
+  if (mode.kind === 'list') return preparationNote(r, site, mode, grid);
   const req = r.req;
   const lines = [
     'ENTWURF · UNVERBINDLICHE VORANFRAGE · NICHT VERSANDT',

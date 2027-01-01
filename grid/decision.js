@@ -200,9 +200,12 @@ export function applicability(p, r) {
   }
   // A lower bound can rule out a route. It is never a substitute for the
   // requested apparent power or a positive qualification for a procedure.
-  if (e.berlinPath && r.change === 'new' && powerAt(r, 'kVA', 'total') == null) {
+  const boundedBattery =
+    p.id === 'dui-storage' && r.project === 'storage' && r.storage === 'grid' && r.combined !== 'yes';
+  if ((e.berlinPath || boundedBattery) && r.change === 'new' && powerAt(r, 'kVA', 'total') == null) {
     const active = powerAt(r, 'kW', 'total');
-    if (active != null && active > e.ceiling.value)
+    const ceiling = convert(e.ceiling.value, e.ceiling.unit, 'kVA');
+    if (active != null && ceiling != null && active > ceiling)
       exclusions.push(
         'Die Wirkleistung liegt schon über der Obergrenze. Vertragsleistung in kVA getrennt klären.',
       );
@@ -550,6 +553,21 @@ export function procedurePhase(p, now = new Date()) {
 // A pure power increase at this site needs fewer documents than construction work.
 // Preserve the original documents in the directory and derive a copy for a project.
 function projectProcedure(p, r) {
+  if (p.id === 'dus-repart') {
+    const technical =
+      r.level === 'mv'
+        ? 'Technische Antragsblätter für Mittelspannung nach 4110 mit der örtlichen TAB abgleichen'
+        : r.level === 'hv'
+          ? 'Technische Antragsblätter für Hochspannung nach 4120 mit der örtlichen TAB abgleichen'
+          : 'Spannungsebene bestätigen und die passenden technischen Antragsblätter auswählen';
+    const documents = [technical, ...p.documents];
+    if (r.change === 'increase')
+      documents.push(
+        'Bestehenden Anschluss kennzeichnen und die vertragliche Gesamtleistung des Grundstücks belegen',
+      );
+    p = { ...p, documents };
+  }
+
   if (p.id === 'ber-repart' && ['mv', 'hv'].includes(r.level)) {
     const technical =
       r.level === 'mv'

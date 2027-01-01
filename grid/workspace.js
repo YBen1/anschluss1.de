@@ -6,7 +6,7 @@ import { LEVELS, missingDrawUnit } from './power.js';
 import { evaluateSite, siteTaskKey } from './sites.js';
 import { evaluate, FIT, applicationLabel, procedureLead } from './decision.js';
 import { sources, procedureHTML, assessmentHTML, eventTime, euro, pill } from './evidence.js';
-import { identifyOperator, tasksFor, requestDraft, projectSources } from './request.js';
+import { identifyOperator, tasksFor, requestDraft, draftMode, projectSources } from './request.js';
 import { routeSummary } from './precheck.js';
 import { previousOperators, changeHTML } from './operator-changes.js';
 import { createAtlas } from './atlas.js';
@@ -58,6 +58,7 @@ function synopsis(r, grid) {
  </section>`;
 }
 function checklistHTML(r, marked, grid) {
+  const draft = draftMode(r);
   const sections = tasksFor(r);
   let count = 0,
     total = 0;
@@ -91,8 +92,8 @@ function checklistHTML(r, marked, grid) {
  <div class="row-title"><h3>Unterlagen &amp; Aufgaben</h3><span class="task-count" role="status">${count} / ${total}</span></div>
  <progress id="done-count" value="${count}" max="${total}" aria-label="Erledigte Prüfschritte"></progress>
  ${html}${sources(grid, projectSources(grid, r))}
- <button class="button primary" id="open-draft">Voranfrage entwerfen →</button>
- <p class="hint">Textentwurf mit Platzhaltern. Die Anwendung versendet keine Anfrage und erteilt keinen Auftrag.</p></div>`;
+ <button class="button primary" id="open-draft">${h(draft.button)}</button>
+ <p class="hint">${h(draft.hint)}</p></div>`;
 }
 export function setupNetData({
   getCatalog,
@@ -179,6 +180,7 @@ export function setupNetData({
       try {
         const active = getSite();
         return (
+          !document.documentElement.classList.contains('session-verifying') &&
           request === result &&
           !!active &&
           active.name === name &&
@@ -195,16 +197,18 @@ export function setupNetData({
       return;
     }
     openDialog(worksheet.title, html);
-    worksheet.mount({ body, dialog, grid, result, site, isCurrent });
+    worksheet.mount({ body, dialog, grid, result, site, isCurrent, saveText: download });
   }
   function draft() {
     if (!grid || !request || !getSite()) return;
     const site = getSite(),
-      text = requestDraft(request, site);
+      mode = draftMode(request),
+      day = request.day,
+      text = requestDraft(request, site, grid);
     openDialog(
-      'Unverbindliche Voranfrage',
+      mode.title,
       `
-    <p>Platzhalter und Angaben prüfen. Änderungen im Text gelten für diesen Download.</p>
+    <p>${mode.kind === 'list' ? h(mode.hint) : 'Platzhalter und Angaben prüfen.'} Änderungen im Text gelten für diesen Download.</p>
     <label for="draft-text">Entwurf zur Bearbeitung</label>
     <textarea id="draft-text" spellcheck="true" rows="17">${h(text)}</textarea>
     <div class="draft-actions"><button class="button primary" id="get-draft">Als Textdatei speichern</button>
@@ -216,7 +220,7 @@ export function setupNetData({
         $('draft-feedback').textContent = 'Der Entwurf ist leer.';
         return;
       }
-      download('Anschluss1-Voranfrage-' + request.day + '.txt', $('draft-text').value);
+      download('Anschluss1-' + mode.filename + '-' + day + '.txt', $('draft-text').value);
       $('draft-feedback').textContent = 'Datei zum Speichern übergeben.';
     };
     $('copy-draft').onclick = async () => {
@@ -391,6 +395,8 @@ export function setupNetData({
     if (e.target.closest('[data-main-papers]')) forms('forecast');
     if (e.target.closest('[data-open-scores]')) forms('evidence');
     if (e.target.closest('[data-battery-portal]')) forms('battery');
+    if (e.target.closest('[data-ed-battery]')) forms('edis');
+    if (e.target.closest('[data-dus-start]')) forms('balance');
     if (e.target.closest('[data-plan-ramp]')) forms('ramp');
     if (e.target.closest('[data-edit-duration],[data-edit-total]')) {
       plannerUI.setStep('project');
