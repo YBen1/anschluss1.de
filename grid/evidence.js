@@ -103,25 +103,63 @@ export function timeline(events, now = new Date()) {
     '</ol>'
   );
 }
+export function tariffBasisHTML(quote, req) {
+  const t = quote.tariff,
+    basis = t?.priceBasis;
+  if (!basis || (!quote.lowVoltage && quote.net == null) || quote.lowVoltage?.unit === 'kVA') return '';
+  const price = basis.annualCents[req.billing];
+  if (!Number.isSafeInteger(price)) return '';
+  const note =
+    basis.window === 5
+      ? 'Der Zuschuss basiert auf dem Mittel der fünf Jahrespreise.'
+      : 'Der Zuschuss verwendet diesen Leistungspreis einmal je bestelltem kW.';
+  return (
+    '<p class="hint"><b>' +
+    h(basis.window === 5 ? 'Fünfjahresmittel' : 'Jahresleistungspreis') +
+    '</b> · ' +
+    h(note) +
+    ' Die Referenz ' +
+    h(t.referenceYear) +
+    ' für die jeweilige Ebene bei mehr als 2.500 Stunden liegt bei ' +
+    h(euro(price / 100)) +
+    ' je kW und Jahr. Kein zusätzlicher Zuschlag.</p>'
+  );
+}
+
 export function lowVoltageHTML(quote) {
   const example = quote.lowVoltage;
   if (!example) return '';
-  const { demand, exempt, chargeable, options } = example;
+  const { demand, exempt, chargeable, options, unit = 'kW' } = example;
+  const u = h(unit);
   const formula =
     chargeable > 0
-      ? h(number(demand)) + ' kW − ' + h(number(exempt)) + ' kW = ' + h(number(chargeable)) + ' kW'
-      : 'Bis ' + h(number(exempt)) + ' kW · 0 kW berechenbar';
+      ? h(number(demand)) +
+        ' ' +
+        u +
+        ' − ' +
+        h(number(exempt)) +
+        ' ' +
+        u +
+        ' = ' +
+        h(number(chargeable)) +
+        ' ' +
+        u
+      : 'Bis ' + h(number(exempt)) + ' ' + u + ' · 0 ' + u + ' berechenbar';
   const lines =
     chargeable > 0
       ? options
           .map(
             ({ label, net, rate }) =>
-              `<li><div><strong>${h(label)}</strong><small>${h(number(chargeable))} kW × ${h(euro(rate))} / kW</small></div><b>${h(euro(net))}</b></li>`,
+              `<li><div><strong>${h(label)}</strong><small>${h(number(chargeable))} ${u} × ${h(euro(rate))} / ${u}</small></div><b>${h(euro(net))}</b></li>`,
           )
           .join('')
       : '';
   return (
-    '<div class="lv-amounts"><strong>' +
+    '<div class="lv-amounts">' +
+    (example.activeKW != null
+      ? '<p>Separat angegeben · ' + h(number(example.activeKW)) + ' kW Wirkleistung</p>'
+      : '') +
+    '<strong>' +
     formula +
     '</strong>' +
     (lines ? '<ul>' + lines + '</ul>' : '') +
@@ -148,7 +186,7 @@ export function billingNote(grid, quote, req) {
       : ''
   }
  <p>${h(quote.message)}</p>
- ${lowVoltageHTML(quote)}
+ ${lowVoltageHTML(quote)}${tariffBasisHTML(quote, req)}
  ${t ? `<p class="hint">${t.provisional ? 'Vorläufiges Preisblatt' : 'Preisblatt'} ${t.referenceYear} · ${h(t.qualification)}</p>${sources(grid, quote.evidence ?? [t.source])}` : ''}
  ${quote.net != null ? '<p class="hint">Getrennt von Tiefbau, Verstärkung, übrigen Anschlusskosten und eigenen Szenarien. Nicht doppelt ansetzen.</p>' : ''}</section>`;
 }
@@ -248,7 +286,7 @@ export function procedureHTML(grid, x, operator) {
  ${!x.proof.current ? '<p class="notice warn">Erneute Quellenprüfung fällig. Frist vor der Antragstellung bestätigen.</p>' : ''}
  <div class="fit-note ${state}"><strong>${h(x.phase === 'hold' && x.fit === 'possible' ? 'Profil vom Hinweis betroffen' : FIT[x.fit])}</strong>
  ${list([...x.reasons, ...x.missing, ...x.exclusions])}</div>
- <p><strong>Nächster Schritt</strong> · ${h(x.injectionHold || p.next)}</p>
+ <p><strong>Nächster Schritt</strong> · ${h(x.routeGate || p.next)}</p>
  ${steps.length ? '<div class="filing-note"><strong>Mehrere Anfragen und Teilzuteilung</strong>' + list(steps) + source(grid, x.filing.source, x.filing.clause) + '</div>' : ''}
  ${infoForms.length ? '<div class="inline-links"><strong>Vorlagen zur Vorbereitung</strong> ' + infoForms.map((k) => source(grid, k, grid.sources[k].title)).join(' ') + '</div>' : ''}
  ${timeline(x.dated)}
@@ -387,14 +425,16 @@ export function assessmentHTML(grid, r) {
       t !== r.locality?.task &&
       t !== r.referral?.task &&
       t !== r.charging?.task &&
+      t !== r.checklist?.task &&
       t !== r.injection?.task &&
       t !== r.feedCheck?.task,
   );
   return `<div class="reading">
  <p class="subline">${h(PROJECT_TYPES[r.req.project])} · ${h(projectLabel(r.req))} · ${h(LEVELS[r.req.level] || 'Netzebene offen')}</p>
  ${operatorHead(grid, r)}
- <p class="notice${r.injection?.blocked || (r.transfer && !r.transfer.canAddress) || (r.locality && !r.locality.canAddress) || r.outOfArea || r.levelConflict || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
+ <p class="notice${r.routeGate || (r.transfer && !r.transfer.canAddress) || (r.locality && !r.locality.canAddress) || r.outOfArea || r.levelConflict || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
  ${localMessage ? sources(grid, [r.locality.source]) : r.locality ? '<section class="district-check"><h3>Gebietshinweis</h3><p>' + h(r.locality.task) + '</p>' + sources(grid, [r.locality.source]) + '</section>' : ''}
+ ${r.checklist ? sources(grid, r.checklist.sources) : ''}
  ${injectionHTML(r.injection, r.injection ? sources(grid, r.injection.sources) : '')}
  ${feedHTML(r.feedCheck, r.feedCheck ? sources(grid, r.feedCheck.sources) : '')}
  ${r.charging ? '<section class="charging-review"><h3>Ladeeinrichtungen · § 19 NAV</h3><p>' + h(r.charging.task) + '</p>' + sources(grid, r.charging.sources) + '</section>' : ''}

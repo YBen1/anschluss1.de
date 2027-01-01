@@ -98,7 +98,7 @@ export function tasksFor(r) {
         ),
       });
   }
-  for (const p of r.outOfArea || r.levelConflict || r.injection?.blocked ? [] : r.applicable)
+  for (const p of r.outOfArea || r.levelConflict || r.routeGate ? [] : r.applicable)
     sections.push({
       title: p.profile.title + (p.fit === 'clarify' ? ' · falls einschlägig' : ''),
       items: [...filingSteps(p), ...p.profile.documents],
@@ -145,6 +145,7 @@ export function requestDraft(r, site) {
     'Vorgesehene Netzebene: ' + (LEVELS[req.level] || '[bitte geeignete Ebene vorschlagen]'),
   ];
   if (r.injection) lines.push(r.injection.question);
+  if (r.checklist) lines.push(r.checklist.question);
   if (r.referral && r.referral.state !== 'below' && !r.outOfArea && !r.levelConflict)
     lines.push(
       'Bitte teilen Sie uns mit, ob nach Ihrer Prüfung eine Weiterleitung an den vorgelagerten Betreiber erforderlich ist und unter welchen Bedingungen eine Kaution zu stellen wäre.',
@@ -226,6 +227,11 @@ export function requestDraft(r, site) {
         ]
       : []),
     ...(r.timePlan ? [timingQuestion(r.timePlan)] : []),
+    ...(r.quote?.lowVoltage?.unit === 'kVA'
+      ? [
+          'Bitte bestätigen Sie den maßgeblichen Bedarf in kVA und die Berücksichtigung der Freianteile in kW und kVA.',
+        ]
+      : []),
     ...(r.quote?.lowVoltage
       ? [
           'Bitte bestätigen Sie den Anwendungsbereich von § 11 NAV, die für den Baukostenzuschuss berechenbare Leistung, das Messverfahren und die zutreffende Kundengruppe. Welche Kosten kommen für die Herstellung des Anschlusses hinzu?',

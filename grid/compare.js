@@ -24,8 +24,10 @@ export function comparisonFacts(r) {
         ? 'Reservierung prüfen'
         : zero
           ? 'Keine reguläre Zuteilung'
-          : r.injection?.blocked
-            ? 'Netzpunkt klären'
+          : r.routeGate
+            ? r.checklist
+              ? 'Antragsweg klären'
+              : 'Netzpunkt klären'
             : !q
               ? 'Verfahren offen'
               : !q.proof.current
@@ -34,7 +36,7 @@ export function comparisonFacts(r) {
                   ? 'Kriterien prüfen'
                   : applicationLabel(q);
   const action =
-    conflict || r.holds.length || r.pending?.length || r.injection?.blocked
+    conflict || r.holds.length || r.pending?.length || r.routeGate
       ? r.message
       : zero
         ? 'Andere Anschlusswege mit dem Betreiber klären.'
@@ -61,12 +63,13 @@ export function comparisonFacts(r) {
     warning: !!(
       conflict ||
       zero ||
-      r.injection?.blocked ||
+      r.routeGate ||
       r.holds.length ||
       (q && (!q.proof.current || q.phase === 'maintenance'))
     ),
     title,
     source:
+      r.routeGate?.sources[0] ??
       r.injection?.sources[0] ??
       (ambiguous ? null : (q?.profile.operatorSources?.[r.operator?.id] ?? q?.profile.sources[0])),
     date: next ? eventTime(next.event) : 'Offen',
@@ -81,9 +84,11 @@ export function comparisonFacts(r) {
         : euro(quote.net),
     amountNote: sample
       ? 'Rechenbeispiel netto · ' +
-        (sample.options.length === 1
-          ? 'Niederspannung'
-          : 'Gewerbe mit Standardlastprofil oder Sonderkunde mit Leistungsmessung') +
+        (sample.unit === 'kVA'
+          ? 'Niederspannung je kVA'
+          : sample.options.length === 1
+            ? 'Niederspannung'
+            : 'Gewerbe mit Standardlastprofil oder Sonderkunde mit Leistungsmessung') +
         ' · ' +
         quote.tariff.referenceYear +
         ' · Anwendbarkeit prüfen'

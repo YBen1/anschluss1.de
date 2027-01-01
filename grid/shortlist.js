@@ -1,5 +1,5 @@
 import { directionsOf } from './project.js';
-import { pairedUnit } from './power.js';
+import { missingDrawUnit, pairedUnit } from './power.js';
 import { escapeHTML as h } from './markup.js';
 import { eventTime } from './evidence.js';
 
@@ -67,6 +67,8 @@ function needsSecondValue(row) {
     r.transfer?.canAddress === false
   )
     return false;
+  // A checklist can require total active power before any application is suggested.
+  if (r.checklist?.state === 'power' && missingDrawUnit(r)) return true;
   const other = (u) => u && u.endsWith('VA') !== req.unit.endsWith('VA');
   return (r.applicable ?? []).some(
     (p) =>

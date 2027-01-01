@@ -66,6 +66,23 @@ export function pairedUnit(unit) {
     ]).get(unit) ?? null
   );
 }
+// Only suggest a second draw value when this missing dimension can be entered here.
+export function missingDrawUnit(r) {
+  const req = r?.req;
+  if (
+    !req ||
+    req.change !== 'new' ||
+    req.direction === 'feed' ||
+    !(req.power > 0) ||
+    req.pairedPower != null
+  )
+    return null;
+  const unit = pairedUnit(req.unit);
+  if (!unit) return null;
+  return r.quote?.status === 'dimension' || (r.checklist?.state === 'power' && unit.endsWith('W'))
+    ? unit
+    : null;
+}
 // Compare at a consistent resolution to avoid threshold drift.
 export function powerAt(request, unit, basis = 'additional', direction = 'draw') {
   if (!['draw', 'feed'].includes(direction)) return null;
@@ -133,9 +150,71 @@ function euroAmount(kw, cents) {
   const charge = (BigInt(magnitude) * BigInt(cents) + 500000n) / 1000000n;
   return charge <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(charge) / 100 : null;
 }
+// Some operators explicitly publish an apparent-power tariff below medium voltage.
+// Only compare independently supplied values. A conflicting pair needs confirmation.
+function apparentBranch(request, t, srcs, no) {
+  const cfg = t.apparentLV;
+  const evidence = [t.source, cfg.law, cfg.guidance];
+  const stop = (status, message) => ({ ...no(status, message, t), evidence });
+  if (
+    cfg.rule !== 'nav-bkz' ||
+    cfg.exemptKW !== 30 ||
+    t.provisional ||
+    !Number.isSafeInteger(cfg.exemptKVA) ||
+    cfg.exemptKVA <= 0 ||
+    !Number.isSafeInteger(cfg.centsPerKVA) ||
+    cfg.centsPerKVA <= 0 ||
+    evidence.some((id) => !srcs[id] || srcs[id].policy === 'external' || !validDay(srcs[id].checked))
+  )
+    return stop('source', 'Preis und Freianteile am konkreten Anschluss bestätigen.');
+  if (request.project !== 'commercial' || request.direction !== 'draw' || request.duration !== 'permanent')
+    return stop(
+      'scope',
+      'Nur für dauerhaften, erstmaligen Gewerbebezug am Gebäude im Anwendungsbereich der NAV. Gemischte Bedarfe einzeln abklären.',
+    );
+  const kw = powerAt(request, 'kW'),
+    kva = powerAt(request, 'kVA');
+  if (kw === null || kva === null)
+    return stop(
+      'dimension',
+      'Die gleichzeitig benötigte Leistung separat in kW und kVA angeben. Den fehlenden Wert unter „Leistung & Sonderfälle“ ergänzen. Keine Umrechnung mit einem angenommenen Leistungsfaktor.',
+    );
+  if (kw > kva || kw > cfg.exemptKW !== kva > cfg.exemptKVA)
+    return stop(
+      'threshold',
+      'kW und kVA liegen auf unterschiedlichen Seiten der Freigrenzen. Maßgeblichen Leistungsanteil und Anwendung von § 11 NAV schriftlich bestätigen lassen.',
+    );
+  const chargeable = Math.max(0, Math.round((kva - cfg.exemptKVA) * 1e6) / 1e6);
+  const net = euroAmount(chargeable, cfg.centsPerKVA);
+  if (net === null) return stop('precision', 'Scheinleistung und Preisposition bestätigen lassen.');
+  return {
+    status: 'conditional',
+    tariff: t,
+    net: null,
+    evidence,
+    lowVoltage: {
+      demand: kva,
+      exempt: cfg.exemptKVA,
+      chargeable,
+      unit: 'kVA',
+      activeKW: kw,
+      options: [{ label: 'Gewerbebedarf', net, rate: cfg.centsPerKVA / 100 }],
+    },
+    message:
+      'Der Betreiber nennt für Gewerbe einen Freianteil von ' +
+      cfg.exemptKVA +
+      ' kVA und verweist zugleich auf 30 kW. Das Beispiel setzt eine Bedarfsart voraus. Maßgeblich ist die gleichzeitig benötigte Leistung am Anschluss.',
+  };
+}
+
 function commercialBranch(request, t, srcs, count, no) {
   const cfg = t.lowVoltage;
-  const evidence = [t.source, cfg.law, ...(cfg.guidance ? [cfg.guidance] : [])];
+  const evidence = [
+    t.source,
+    cfg.law,
+    ...(cfg.guidance ? [cfg.guidance] : []),
+    ...(t.priceBasis ? [t.priceBasis.annualSource] : []),
+  ];
   if (
     cfg.rule !== 'nav-bkz' ||
     cfg.exemptKW !== 30 ||
@@ -200,7 +279,7 @@ export function quoteBKZ(request, tariffs, sources) {
   const src = sources[t.source];
   if (!src || src.policy === 'external' || !validDay(src.checked))
     return no('source', 'Quellennachweis prüfen.');
-  const hasLV = billing === 'lv' && Boolean(t.lowVoltage);
+  const hasLV = billing === 'lv' && Boolean(t.lowVoltage || t.apparentLV);
   if ((!hasLV && !Object.hasOwn(t.netCents, billing)) || !Object.hasOwn(BILLING, billing))
     return no('billing', 'Abrechnungsebene mit dem Netzbetreiber klären.', t);
   const scope = { hv: ['hv'], 'hv-mv': ['mv', 'hv'], mv: ['mv'], 'mv-lv': ['lv', 'mv'], lv: ['lv'] };
@@ -212,6 +291,19 @@ export function quoteBKZ(request, tariffs, sources) {
       'Bei einer Erhöhung zuerst die bereits bezahlte und neu zu berechnende Leistung klären.',
       t,
     );
+  if (billing === 'lv' && t.apparentLV) return apparentBranch(request, t, sources, no);
+  if (t.priceBasis) {
+    const annual = sources[t.priceBasis.annualSource];
+    if (
+      !annual ||
+      annual.policy === 'external' ||
+      !validDay(annual.checked) ||
+      ![1, 5].includes(t.priceBasis.window) ||
+      !(t.priceBasis.annualCents?.[billing] > 0) ||
+      (t.priceBasis.window === 1 && t.priceBasis.annualCents[billing] !== t.netCents[billing])
+    )
+      return no('source', 'Jahresleistungspreis und Zuschussblatt zusammen prüfen.', t);
+  }
   const count = powerAt(request, t.per, 'additional');
   if (count === null)
     return no(
@@ -271,7 +363,11 @@ export function quoteBKZ(request, tariffs, sources) {
     count,
     unit: t.per,
     source: src.url,
-    evidence: store ? [t.source, network.source] : [t.source],
+    evidence: [
+      t.source,
+      ...(store ? [network.source] : []),
+      ...(t.priceBasis ? [t.priceBasis.annualSource] : []),
+    ],
     message: store
       ? 'Beispiel für einen netzgekoppelten Graustromspeicher. Voller bestellter Netzbezug ohne Nachlass angenommen. Die Einspeisung und der Energieinhalt erhöhen diesen Ansatz nicht. Mit dem Netzbetreiber bestätigen.'
       : 'Rechenbeispiel für den Baukostenzuschuss netto. Abrechnungsebene, Bestellung und Anwendbarkeit bestätigen lassen.',

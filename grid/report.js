@@ -17,6 +17,7 @@ import {
   operatorPortal,
   applicationLinks,
   lowVoltageHTML,
+  tariffBasisHTML,
 } from './evidence.js';
 import { EVENT_KINDS, applicationLabel, METHODS } from './decision.js';
 import { tasksFor, projectSources } from './request.js';
@@ -109,7 +110,7 @@ function proceedings(item, grid, see) {
   <p class="meta">${h(METHODS[p.method])} · ${h(applicationLabel(q))} · ${q.fit === 'possible' ? 'Profil passt zur Eingabe' : 'Zuordnung klären'}${!q.proof.current ? ' · Quelle erneut prüfen' : ''}</p>
   <p>${h(p.summary)}</p>${list(explanation)}
   ${q.next.map((e) => `<p><b>${h(eventTime(e))}</b> · ${h(EVENT_KINDS[e.kind])} · ${h(e.label)}${see([e.source])}</p>`).join('')}
-  <p><b>Nächster Schritt</b> · ${h(q.injectionHold || p.next)}</p>
+  <p><b>Nächster Schritt</b> · ${h(q.routeGate || p.next)}</p>
   ${p.fees ? '<p><b>Kosten und Sicherheiten</b> · ' + h(p.fees) + '</p>' : ''}
   ${p.reservation ? '<p><b>Bindung und Verfall</b> · ' + h(p.reservation) + '</p>' : ''}
   <p><b>Alternative</b> · ${h(p.alternative)}</p></article>`;
@@ -166,7 +167,7 @@ function quoteBlock(r, see) {
   return `<h3>Baukostenzuschuss</h3>
  ${q.net != null ? `<p><b>${price(q.net)} netto</b> · ${number(q.count)} ${h(q.unit)} × ${euro(q.rate)} je ${h(q.unit)} · ${h(billText(r.req.billing))} · ${t.provisional ? 'vorläufiger Preis' : 'Preisstand'} ${t.referenceYear}${see(q.evidence ?? [t.source])}</p>` : ''}
  <p>${h(q.message)}${t && q.net == null ? see(q.evidence ?? [t.source]) : ''}</p>
- ${lowVoltageHTML(q)}
+ ${lowVoltageHTML(q)}${tariffBasisHTML(q, r.req)}
  ${t ? '<p class="note">' + h(t.qualification) + '</p>' : ''}`;
 }
 function sitePage(entry, index, grid, see, origin, marked) {
@@ -219,8 +220,9 @@ function sitePage(entry, index, grid, see, origin, marked) {
  <p class="meta">WGS84 · ${number(site.lat, 6)}° N, ${number(site.lon, 6)}° E · ${origin}</p>
  ${notes.length ? '<p>' + h(notes.join(' · ')) + '</p>' : ''}
  <p><b>${h(r.operator?.legal || 'Betreiber offen')}</b>${r.operator ? ' · ' + h(operatorLabel(req)) + ' · ' + h(r.operator.mastr) + see([r.operator.registry, operatorPortal(grid, r)].filter(Boolean)) : ''}</p>
- <p class="notice${conflict || r.injection?.blocked || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
+ <p class="notice${conflict || r.routeGate || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
  ${r.locality && r.message.includes(r.locality.task) ? see([r.locality.source]) : r.locality ? '<p><b>Gebietshinweis</b> · ' + h(r.locality.task) + see([r.locality.source]) + '</p>' : ''}
+ ${r.checklist ? see(r.checklist.sources) : ''}
  ${injectionHTML(r.injection, r.injection ? see(r.injection.sources) : '')}
  ${feedHTML(r.feedCheck, r.feedCheck ? see(r.feedCheck.sources) : '')}
  ${r.charging ? '<p><b>Ladeeinrichtungen</b> · ' + h(r.charging.task) + see(r.charging.sources) + '</p>' : ''}

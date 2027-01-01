@@ -1,7 +1,7 @@
 import { escapeHTML as h } from './markup.js';
 import { candidateRequest, omittedLocalFacts } from './candidate.js';
 import { projectLabel, formatDay, normalizeProject } from './project.js';
-import { LEVELS } from './power.js';
+import { LEVELS, missingDrawUnit } from './power.js';
 import { evaluateSite, siteTaskKey } from './sites.js';
 import { evaluate, FIT, applicationLabel, procedureLead } from './decision.js';
 import { sources, procedureHTML, assessmentHTML, eventTime, euro, pill } from './evidence.js';
@@ -78,7 +78,7 @@ function checklistHTML(r, marked, grid) {
     r.injection?.state === 'higher';
   return `<div class="prepare"><h3>${h(unclear ? 'Zuständigkeit offen' : r.operator?.name || 'Betreiber noch offen')}</h3>
  ${unclear ? '<p class="notice warn">' + h(r.message) + '</p>' : ''}
-   ${r.injection?.blocked && !unclear ? '<p class="notice warn">' + h(r.message) + '</p>' : ''}
+   ${r.routeGate && !unclear ? '<p class="notice warn">' + h(r.message) + '</p>' : ''}
   <p>${h(projectLabel(r.req))}</p><p class="hint">${h(r.project.attention)}</p>
  <button class="text-button" data-review-details>Prüfgrundlagen öffnen →</button>
  <div class="row-title"><h3>Unterlagen &amp; Aufgaben</h3><span class="task-count" role="status">${count} / ${total}</span></div>
@@ -141,6 +141,23 @@ export function setupNetData({
   function review() {
     if (!grid || !request) return;
     openDialog(request.operator?.name || 'Projektprüfung', assessmentHTML(grid, request));
+    const unit = missingDrawUnit(request);
+    const quote = body.querySelector('.quote');
+    if (!unit || !quote) return;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'text-button';
+    edit.dataset.editPaired = '';
+    edit.textContent = 'Bezug in ' + unit + ' ergänzen →';
+    edit.addEventListener('click', () => {
+      dialog.close();
+      plannerUI.setStep('project');
+      const field = $('pairedPower');
+      field.closest('details').open = true;
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: 'center' });
+    });
+    quote.append(edit);
   }
   function draft() {
     if (!grid || !request || !getSite()) return;
