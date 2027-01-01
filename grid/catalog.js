@@ -2,7 +2,7 @@ import { verifiedLink } from './markup.js';
 import { MIN_DATE } from './power.js';
 
 const REQUIRED =
-  'operators procedures capacity rules projects topics tariffs sources policies surveys statistics actors feeds indicators prechecks developments plans statutes publications markets durations access electrolysis expansions transfers casebook'.split(
+  'operators procedures capacity rules projects topics tariffs sources policies surveys statistics actors feeds indicators prechecks developments plans statutes publications markets durations access electrolysis expansions transfers casebook templates scorecards'.split(
     ' ',
   );
 const corrupt = () => new Error('Der Datenstand ist unvollständig oder veraltet. Bitte neu laden.');
@@ -48,8 +48,16 @@ export async function decodeCatalog(content) {
     throw corrupt();
   const bytes = content.slice(index + marker.length, -2);
   if (meta.digest !== (await sha(bytes))) throw corrupt();
+  if (meta.scope !== undefined && meta.scope !== 'planning') throw corrupt();
+  if ([...Object.keys(data), ...Object.keys(meta.counts)].some((key) => !REQUIRED.includes(key)))
+    throw corrupt();
   const result = { meta };
   for (const k of REQUIRED) {
+    if (meta.scope === 'planning' && ['templates', 'scorecards'].includes(k)) {
+      if (Object.hasOwn(data, k) || Object.hasOwn(meta.counts, k)) throw corrupt();
+      result[k] = [];
+      continue;
+    }
     if (!Object.hasOwn(data, k) || !data[k] || typeof data[k] !== 'object' || Array.isArray(data[k]))
       throw corrupt();
     const values = Object.values(data[k]);
@@ -72,7 +80,7 @@ export function getCatalog() {
     pending = (async () => {
       const signal = AbortSignal.timeout(15000);
       const res = await fetch(new URL('../data/atlas.json', import.meta.url), {
-        credentials: 'omit',
+        credentials: 'same-origin',
         cache: 'no-cache',
         signal,
       });

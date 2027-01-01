@@ -9,6 +9,11 @@ import { identifyOperator, tasksFor, requestDraft, projectSources } from './requ
 import { routeSummary } from './precheck.js';
 import { previousOperators, changeHTML } from './operator-changes.js';
 import { createAtlas } from './atlas.js';
+let documents = null;
+export function installDocuments(provider) {
+  if (documents) throw Error('Anmeldeunterlagen bereits eingerichtet.');
+  documents = Object.freeze(provider);
+}
 
 const $ = (id) => document.getElementById(id);
 function download(name, text) {
@@ -81,6 +86,7 @@ function checklistHTML(r, marked, grid) {
    ${r.routeGate && !unclear ? '<p class="notice warn">' + h(r.message) + '</p>' : ''}
   <p>${h(projectLabel(r.req))}</p><p class="hint">${h(r.project.attention)}</p>
  <button class="text-button" data-review-details>Prüfgrundlagen öffnen →</button>
+ ${documents?.start(grid, r) || ''}
  <div class="row-title"><h3>Unterlagen &amp; Aufgaben</h3><span class="task-count" role="status">${count} / ${total}</span></div>
  <progress id="done-count" value="${count}" max="${total}" aria-label="Erledigte Prüfschritte"></progress>
  ${html}${sources(grid, projectSources(grid, r))}
@@ -158,6 +164,37 @@ export function setupNetData({
       field.scrollIntoView({ block: 'center' });
     });
     quote.append(edit);
+  }
+  function forms(kind) {
+    const worksheet = documents?.[kind];
+    if (!worksheet) return;
+    const site = getSite(),
+      result = request;
+    if (!grid || !site || !result) return;
+    const key = keyFor(site, result.req),
+      name = site.name,
+      state = getState();
+    function isCurrent() {
+      try {
+        const active = getSite();
+        return (
+          request === result &&
+          !!active &&
+          active.name === name &&
+          getState() === state &&
+          keyFor(active, getRequest()) === key
+        );
+      } catch {
+        return false;
+      }
+    }
+    const html = worksheet.content(grid, result, site);
+    if (!html || !isCurrent()) {
+      toast('Bitte Standort und Vorhaben erneut prüfen.');
+      return;
+    }
+    openDialog(worksheet.title, html);
+    worksheet.mount({ body, dialog, grid, result, isCurrent });
   }
   function draft() {
     if (!grid || !request || !getSite()) return;
@@ -348,6 +385,16 @@ export function setupNetData({
     if (e.target.closest('[data-market-return]')) {
       showView('plan');
       review();
+    }
+    if (e.target.closest('[data-open-papers]')) forms('technical');
+    if (e.target.closest('[data-main-papers]')) forms('forecast');
+    if (e.target.closest('[data-open-scores]')) forms('evidence');
+    if (e.target.closest('[data-edit-duration],[data-edit-total]')) {
+      plannerUI.setStep('project');
+      const field = $(e.target.closest('[data-edit-total]') ? 'aggregate' : 'duration');
+      field.closest('details').open = true;
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: 'center' });
     }
     if (e.target.closest('#open-draft')) draft();
     if (e.target.closest('[data-retry-grid]') && !inflight) load();

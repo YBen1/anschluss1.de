@@ -15,12 +15,14 @@ import { projectLabel, PROJECT_TYPES } from './grid/project.js';
 import { LEVELS } from './grid/power.js';
 import { getCatalog } from './grid/catalog.js';
 import { setupNetData } from './grid/workspace.js';
+import { attachMapNames } from './grid/map-operator.js';
 import { createOverview, fitOverview } from './grid/overview.js';
 import { evidenceHtml, evidenceBadge } from './station-evidence.js';
 import { setupApplication } from './application.js';
 import { setupPlannerUI } from './planner-ui.js';
 import { setupParcelSelection, parcelDescription, parcelSummaryHTML } from './parcel-selection.js';
 import { setupParcels } from './parcels.js';
+import { keepLocationAddress } from './grid/location-address.js';
 import { setupAddressSearch } from './address-search.js';
 import { RegionalData } from './regions.js';
 import { loadCells } from './cells.js';
@@ -363,7 +365,7 @@ function updateSiteMarker() {
 }
 function selectSite(
   point,
-  { name: siteName = '', polygon = null, parcel = null, zoom = true, restoreInput = null } = {},
+  { name: siteName = '', polygon = null, parcel = null, zoom = true, restoreInput = null, selectionAddress = null } = {},
 ) {
   if (!boundary) throw Error('Die Netzdaten werden noch geladen. Bitte kurz warten.');
   if (!inGermany(point, boundary))
@@ -379,6 +381,7 @@ function selectSite(
   }
   if (restoreInput) fields.restore(restoreInput);
   site = { lat: point.lat, lon: point.lon, name: siteName, polygon, parcel };
+  keepLocationAddress(site, selectionAddress);
   parcelSelection.cancelPending();
   $('site-name').value = siteName;
   $('location-summary').textContent =
@@ -447,6 +450,7 @@ $('fit-germany').onclick = () => {
 };
 $('site-name').onchange = () => {
   if (site) {
+    if (site.name !== $('site-name').value.trim()) keepLocationAddress(site, null);
     site.name = $('site-name').value.trim();
     $('location-summary').textContent =
       site.name + ' · ' + num(site.lat, 5) + '° N, ' + num(site.lon, 5) + '° E';
@@ -526,7 +530,8 @@ async function runAnalysis(fit = true) {
     $('results').innerHTML =
       `<div class="notice"><strong>Keine ausreichend beschriebenen Kandidaten gefunden.</strong><br>Innerhalb von 50 km entsprechen keine Stationen den aktuellen Filtern und der Orientierungsebene ${labels[level]}. Das bedeutet nicht, dass kein Anschluss möglich ist. Fehlende Spannungstags, nicht erfasste Infrastruktur oder aktive Filter können die Ursache sein. Bitte Filter prüfen und den örtlichen Netzbetreiber nach einem Anschlusspunkt fragen.</div><button class="text-button" id="reset-filters">Kartenfilter zurücksetzen</button>`;
     $('reset-filters').onclick = () => {
-      ['voltage-filter', 'type-filter', 'operator-filter'].forEach((id) => ($(id).value = 'all'));
+      ['voltage-filter', 'type-filter'].forEach((id) => ($(id).value = 'all'));
+      mapNames.restore();
       renderMap();
       runAnalysis();
     };
@@ -1113,6 +1118,12 @@ const plannerUI = setupPlannerUI({
     }
   },
 });
+const mapNames = attachMapNames(
+  $('operator-filter'),
+  $('operator-terms'),
+  $('operator-found'),
+  $('operator-more'),
+);
 const storageKey = 'anschluss1.local-project.v1';
 let restoringProject = false;
 function persistedSettings() {
@@ -1148,10 +1159,10 @@ function restoreWorkspace() {
     for (const [id, field] of [
       ['voltage-filter', 'voltage'],
       ['type-filter', 'type'],
-      ['operator-filter', 'operator'],
     ])
       if (s[field] !== undefined && [...$(id).options].some((opt) => opt.value === s[field]))
         $(id).value = s[field];
+    mapNames.restore(s.operator);
     if (data.model) {
       try {
         validateModel(data.model);
@@ -1199,6 +1210,7 @@ $('clear-local-project').onclick = () => {
   ++reportRun;
   fields.restore();
   netData.clear();
+  mapNames.restore();
   $('search').value = '';
   projectProblem(null);
   addressSearch.close();
@@ -1323,12 +1335,7 @@ async function init() {
       option.textContent = feature.properties.name;
       $('state-filter').append(option);
     });
-    stateIndex.operators.forEach((op) => {
-      const option = document.createElement('option');
-      option.value = op;
-      option.textContent = op;
-      $('operator-filter').append(option);
-    });
+    mapNames.set(stateIndex.operators);
     loaded = true;
     $('map-stamp').textContent =
       'OpenStreetMap · ' +

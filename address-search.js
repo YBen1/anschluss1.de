@@ -1,3 +1,5 @@
+import { addressFromResult } from './grid/location-address.js';
+
 // Accessible, rate-limited address suggestions using the configured Photon service.
 export function setupAddressSearch({
   input,
@@ -48,7 +50,7 @@ export function setupAddressSearch({
     close();
     input.value = item.label;
     try {
-      await selectSite(item.point, { name: item.label });
+      await selectSite(item.point, { name: item.label, selectionAddress: item.address });
     } catch (error) {
       onError(error.message);
     }
@@ -77,7 +79,7 @@ export function setupAddressSearch({
           key = `${label}:${point.lat}:${point.lon}`;
         if (seen.has(key)) return [];
         seen.add(key);
-        return [{ point, title, detail, label }];
+        return [{ point, title, detail, label, address: addressFromResult(p) }];
       })
       .slice(0, 6);
     list.replaceChildren();

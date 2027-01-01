@@ -707,6 +707,17 @@ button.location-summary:hover {
 .filters-inner label:first-child {
   margin-top: 0;
 }
+.filters-inner #operator-terms {
+  font-size: 16px;
+  min-height: 44px;
+  width: 100%;
+  margin: 5px 0;
+  padding: 8px 11px;
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--line-deep);
+  border-radius: var(--r);
+}
 .filters-inner select {
   font-size: 13px;
 }
@@ -924,7 +935,8 @@ button.location-summary:hover {
     font-size: 22px;
   }
   .intro p {
-    display: none;
+    margin-top: 2px;
+    font-size: 13px;
   }
   #search-form label,
   .map-methods {
