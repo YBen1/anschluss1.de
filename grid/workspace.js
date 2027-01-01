@@ -1,0 +1,373 @@
+import { escapeHTML as h } from './markup.js';
+import { candidateRequest, omittedLocalFacts } from './candidate.js';
+import { projectLabel, formatDay, normalizeProject } from './project.js';
+import { LEVELS } from './power.js';
+import { evaluateSite, siteTaskKey } from './sites.js';
+import { evaluate, FIT, applicationLabel, procedureLead } from './decision.js';
+import { sources, procedureHTML, assessmentHTML, eventTime, euro, pill } from './evidence.js';
+import { identifyOperator, tasksFor, requestDraft, projectSources } from './request.js';
+import { routeSummary } from './precheck.js';
+import { previousOperators, changeHTML } from './operator-changes.js';
+import { createAtlas } from './atlas.js';
+
+const $ = (id) => document.getElementById(id);
+function download(name, text) {
+  const a = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function synopsis(r, grid) {
+  const { req, operator: o } = r;
+  const { entry: profile, title, ambiguous, parallel } = procedureLead(r),
+    date = r.upcoming[0]?.event;
+  const profileStatus =
+    r.holds.length && !r.held
+      ? 'Reservierungsstopp prüfen'
+      : parallel
+        ? 'Bezug und Einspeisung getrennt'
+        : ambiguous
+          ? 'Wege abgleichen'
+          : profile
+            ? applicationLabel(profile)
+            : 'Offen';
+  const quote = r.quote;
+  return `<section class="summary-block"><div class="summary-title"><strong>${h(projectLabel(req))}</strong><small>${h(LEVELS[req.level] || 'Ebene noch offen')}</small></div>
+ <div class="summary-item"><span>Netzbetreiber</span><strong>${h(o?.name || 'Noch offen')}</strong>${o ? '<small>' + h(req.operatorBasis === 'directory' ? 'VNBdigital · Vorschlag' : 'Manuelle Auswahl') + '</small>' : ''}</div>
+ <div class="summary-item"><span>Standortleistung</span><strong>Unbestätigt</strong></div>
+ ${
+   o
+     ? `<div class="summary-item"><span>Verfahren</span><strong>${h(profileStatus)}</strong>
+ <small>${h(title)}</small></div>`
+     : ''
+ }
+ ${date ? `<div class="summary-item"><span>Nächster Termin</span><strong>${h(eventTime(date))}</strong><small>${h(date.label)}</small></div>` : ''}
+ ${quote.lowVoltage ? '<div class="summary-item"><span>Baukostenzuschuss</span><strong>Rechenbeispiel in den Details</strong></div>' : ''}
+ ${quote.net != null ? `<div class="summary-item"><span>BKZ-Beispiel</span><strong>${h(euro(quote.net))}</strong><small>${quote.status === 'provisional' ? 'Vorläufig · ' : ''}netto · nur Baukostenzuschuss</small></div>` : ''}
+ ${o ? '<p class="' + (r.outOfArea || r.levelConflict || (r.locality && !r.locality.canAddress) ? 'notice warn' : 'hint') + '">' + h(r.message) + '</p>' : ''}
+ ${r.prechecks?.length ? '<div class="summary-item"><span>Vorabfrage</span><strong>' + h(routeSummary(r)) + '</strong></div>' : ''}
+ <div class="summary-links"><button class="text-button" data-review-details>Verfahren, Kosten &amp; Regeln →</button></div>
+ </section>`;
+}
+function checklistHTML(r, marked, grid) {
+  const sections = tasksFor(r);
+  let count = 0,
+    total = 0;
+  const html = sections
+    .map((section) => {
+      const items = section.items
+        .map((item) => {
+          total++;
+          const key = JSON.stringify([section.title, item]);
+          if (marked.has(key)) count++;
+          return `<label class="task"><input type="checkbox" data-task="${h(key)}" ${marked.has(key) ? 'checked' : ''}><span>${h(item)}</span></label>`;
+        })
+        .join('');
+      return (
+        '<details class="task-section"><summary>' + h(section.title) + '</summary>' + items + '</details>'
+      );
+    })
+    .join('');
+  const unclear =
+    r.outOfArea ||
+    r.levelConflict ||
+    (r.locality && !r.locality.canAddress) ||
+    (r.transfer && !r.transfer.canAddress);
+  return `<div class="prepare"><h3>${h(unclear ? 'Zuständigkeit offen' : r.operator?.name || 'Betreiber noch offen')}</h3>
+ ${unclear ? '<p class="notice warn">' + h(r.message) + '</p>' : ''}
+ <p>${h(projectLabel(r.req))}</p><p class="hint">${h(r.project.attention)}</p>
+ <button class="text-button" data-review-details>Prüfgrundlagen öffnen →</button>
+ <div class="row-title"><h3>Unterlagen &amp; Aufgaben</h3><span class="task-count" role="status">${count} / ${total}</span></div>
+ <progress id="done-count" value="${count}" max="${total}" aria-label="Erledigte Prüfschritte"></progress>
+ ${html}${sources(grid, projectSources(grid, r))}
+ <button class="button primary" id="open-draft">Voranfrage entwerfen →</button>
+ <p class="hint">Textentwurf mit Platzhaltern. Die Anwendung versendet keine Anfrage und erteilt keinen Auftrag.</p></div>`;
+}
+export function setupNetData({
+  getCatalog,
+  fields,
+  getSite,
+  getRequest,
+  getState,
+  showView,
+  toast,
+  plannerUI,
+  persistWorkspace,
+  chooseState,
+}) {
+  const dialog = $('facts-dialog'),
+    body = $('facts'),
+    lookup = $('application-content');
+  let grid = null,
+    atlas = null,
+    view = 'areas',
+    request = null,
+    inflight = null;
+  const localKey = 'anschluss1.tasks.v1';
+  let cache = {};
+  try {
+    const last = JSON.parse(localStorage.getItem(localKey) || '{}');
+    if (last && typeof last === 'object' && !Array.isArray(last)) cache = last;
+  } catch {}
+  let taskKey = '',
+    marked = new Set();
+  function keyFor(site, req) {
+    return siteTaskKey(grid.meta.version, site, req);
+  }
+  function marks(entry) {
+    if (!grid) return new Set();
+    const key = keyFor(entry.site, entry.result.req);
+    return key === taskKey ? new Set(marked) : new Set(Array.isArray(cache[key]) ? cache[key] : []);
+  }
+  function writeTasks() {
+    try {
+      cache[taskKey] = [...marked];
+      cache = Object.fromEntries(Object.entries(cache).slice(-24));
+      localStorage.setItem(localKey, JSON.stringify(cache));
+    } catch {
+      toast('Häkchen nur in dieser Sitzung gespeichert.');
+    }
+  }
+  function openDialog(title, html) {
+    $('facts-heading').textContent = title;
+    body.innerHTML = html;
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+  }
+  function review() {
+    if (!grid || !request) return;
+    openDialog(request.operator?.name || 'Projektprüfung', assessmentHTML(grid, request));
+  }
+  function draft() {
+    if (!grid || !request || !getSite()) return;
+    const site = getSite(),
+      text = requestDraft(request, site);
+    openDialog(
+      'Unverbindliche Voranfrage',
+      `
+    <p>Platzhalter und Angaben prüfen. Änderungen im Text gelten für diesen Download.</p>
+    <label for="draft-text">Entwurf zur Bearbeitung</label>
+    <textarea id="draft-text" spellcheck="true" rows="17">${h(text)}</textarea>
+    <div class="draft-actions"><button class="button primary" id="get-draft">Als Textdatei speichern</button>
+    <button class="button" id="copy-draft">Text kopieren</button></div>
+    <p id="draft-feedback" class="hint" role="status">Kein Versand. Für eine verbindliche Anfrage die offiziellen Formulare des Betreibers verwenden.</p>`,
+    );
+    $('get-draft').onclick = () => {
+      if (!$('draft-text').value.trim()) {
+        $('draft-feedback').textContent = 'Der Entwurf ist leer.';
+        return;
+      }
+      download('Anschluss1-Voranfrage-' + request.day + '.txt', $('draft-text').value);
+      $('draft-feedback').textContent = 'Datei zum Speichern übergeben.';
+    };
+    $('copy-draft').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($('draft-text').value);
+        $('draft-feedback').textContent = 'Entwurf kopiert.';
+      } catch {
+        $('draft-text').select();
+        $('draft-feedback').textContent =
+          'Automatisches Kopieren ist blockiert. Der Text ist zum Kopieren markiert.';
+      }
+    };
+  }
+  function directory(results, level) {
+    if (!grid || !getSite()) return;
+    const changes = previousOperators(grid, results, level);
+    if (changes.length) {
+      // A stale directory link can route a complete application to the former operator.
+      // Keep other matches visible, but never silently replace the user's selection.
+      const target = document.createElement('div');
+      target.innerHTML = changeHTML(grid, changes, 'directory');
+      $('operator-results').append(target);
+      return new Set(results.filter((row) => previousOperators(grid, [row], level).length));
+    }
+    const op = identifyOperator(grid, results, level);
+    if (!op) return;
+    const existing = getRequest().operator;
+    if (existing && existing !== op.id) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'button';
+      b.textContent = op.name + ' als Vorschlag übernehmen';
+      b.onclick = () => {
+        fields.changeOperator(op.id, 'directory');
+        persistWorkspace();
+        b.remove();
+        refresh();
+      };
+      $('operator-results').append(b);
+      return;
+    }
+    fields.changeOperator(op.id, 'directory');
+    persistWorkspace();
+    refresh();
+  }
+  function refresh() {
+    const site = getSite();
+    if (!site || !grid) {
+      request = null;
+      return;
+    }
+    try {
+      const r = evaluateSite(grid, getRequest(), getState());
+      request = r;
+      taskKey = keyFor(site, r.req);
+      marked = new Set(Array.isArray(cache[taskKey]) ? cache[taskKey] : []);
+      $('review').innerHTML = synopsis(r, grid);
+      $('dossier').innerHTML = checklistHTML(r, marked, grid);
+    } catch (e) {
+      request = null;
+      $('review').innerHTML = '<p role="alert">' + h(e.message) + '</p>';
+      $('dossier').replaceChildren();
+    }
+  }
+  function apply(values, state, id = null, accepted = false) {
+    const next = normalizeProject(candidateRequest(values, id));
+    const previous = fields.snapshot();
+    const removed = omittedLocalFacts(previous);
+    if (previous.operator && previous.operator !== next.operator) removed.unshift('Betreiberauswahl');
+    if (!accepted && removed.length) {
+      openDialog(
+        'Szenario übernehmen?',
+        '<div class="reading"><p>' +
+          h(projectLabel(next)) +
+          '</p><p>Diese Angaben des bisherigen Standorts werden ersetzt oder zurückgesetzt</p><ul>' +
+          removed.map((v) => '<li>' + h(v) + '</li>').join('') +
+          '</ul><button id="keep-plan" class="button" type="button">Bisherige Angaben behalten</button> <button id="replace-plan" class="text-button" type="button">Szenario übernehmen</button></div>',
+      );
+      $('keep-plan').onclick = () => dialog.close();
+      $('replace-plan').onclick = () => apply(values, state, id, true);
+      $('keep-plan').focus();
+      return;
+    }
+    fields.restore(next);
+    if (dialog.open) dialog.close();
+    showView('plan');
+    if (getSite()) {
+      plannerUI.setStep('project', { focus: true });
+      document.dispatchEvent(new CustomEvent('planning:change'));
+      toast('Szenario für den gewählten Standort übernommen. Angaben und Zuständigkeit abgleichen.');
+    } else {
+      persistWorkspace();
+      plannerUI.setStep('location', { focus: true });
+      if (state && $('state-filter').options.length > 1) chooseState(state);
+      toast('Projektwerte übernommen. Als Nächstes einen Standort wählen.');
+    }
+  }
+  function onAction({ operator, procedure, scenario, apply: use, error }) {
+    if (error) return toast(error);
+    try {
+      if (use) return apply(scenario.values, scenario.state);
+      const op = grid.operators.find((x) => x.id === operator);
+      if (!op) return;
+      const values = procedure ? getRequest() : scenario.values;
+      const r = evaluate(grid, candidateRequest(values, operator), new Date(), {
+        state: procedure ? getState() || null : scenario.state || null,
+      });
+      if (procedure) {
+        const x = r.procedures.find((q) => q.profile.id === procedure);
+        openDialog(
+          op.name,
+          `<div class="reading"><p class="hint">Abgleich mit Ihren Planerwerten · ${h(projectLabel(r.req))} · ${h(LEVELS[r.req.level] || 'Ebene noch offen')}</p>${procedureHTML(grid, x, operator)}</div>`,
+        );
+      } else {
+        openDialog(
+          op.name,
+          '<button class="button" type="button" id="adopt-op">Als Szenario im Planer öffnen →</button>' +
+            assessmentHTML(grid, r),
+        );
+        $('adopt-op').onclick = () => apply(values, scenario.state, operator);
+      }
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  function open(tab) {
+    if (tab) view = tab;
+    if (atlas) atlas.open(tab);
+    else if (!inflight) load();
+  }
+  function load() {
+    const target = $('atlas-view');
+    const message = '<p class="notice" role="status">Geprüfte Netzdaten werden geladen …</p>';
+    target.innerHTML = message;
+    $('review').innerHTML = message;
+    inflight = getCatalog()
+      .then((data) => {
+        grid = data;
+        fields.attach(grid);
+        atlas = createAtlas({ root: target, getRequest, getState, onAction, data: grid });
+        refresh();
+        if (!target.hidden) atlas.open(view);
+      })
+      .catch(() => {
+        const msg =
+          '<div role="alert">Netzdaten konnten nicht geprüft werden. Die Standortkarte bleibt separat verfügbar.</div><button class="button" data-retry-grid>Erneut laden</button>';
+        $('review').innerHTML = msg;
+        target.innerHTML = msg;
+        $('dossier').innerHTML = msg;
+      })
+      .finally(() => {
+        inflight = null;
+      });
+  }
+  document.addEventListener('planner:step', (e) => {
+    if (e.detail === 'results') $('review').after(lookup);
+    if (e.detail === 'application') $('dossier').after(lookup);
+  });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-review-details]')) review();
+    const market = e.target.closest('[data-project-market]');
+    if (market) {
+      dialog.close();
+      showView('atlas', { market: market.dataset.projectMarket });
+      $('bid-track')?.focus({ preventScroll: true });
+    }
+    if (e.target.closest('[data-market-return]')) {
+      showView('plan');
+      review();
+    }
+    if (e.target.closest('#open-draft')) draft();
+    if (e.target.closest('[data-retry-grid]') && !inflight) load();
+  });
+  $('dossier').addEventListener('change', (e) => {
+    const t = e.target;
+    if (!t.matches('[data-task]')) return;
+    if (t.checked) marked.add(t.dataset.task);
+    else marked.delete(t.dataset.task);
+    writeTasks();
+    const progress = $('done-count');
+    progress.value = $('dossier').querySelectorAll('[data-task]:checked').length;
+    $('dossier').querySelector('.task-count').textContent = progress.value + ' / ' + progress.max;
+  });
+  document.addEventListener('planner:site', () => {
+    if (!getSite()) request = null;
+  });
+  function clear() {
+    cache = {};
+    marked.clear();
+    request = null;
+    try {
+      localStorage.removeItem(localKey);
+    } catch {
+      toast('Häkchen konnten nicht aus dem Browserspeicher entfernt werden.');
+    }
+    body.replaceChildren();
+  }
+  load();
+  return {
+    open,
+    refresh,
+    clear,
+    directory,
+    review,
+    inspect: (titleEntry) => {
+      if (grid) openDialog(titleEntry.site.name || 'Standort', assessmentHTML(grid, titleEntry.result));
+    },
+    marks,
+    getGrid: () => grid,
+  };
+}

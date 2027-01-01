@@ -1,0 +1,279 @@
+// Matching uses the actual measurement basis. Apparent and active power are independent.
+export const MIN_DATE = '2027-01-01';
+const units = new Map([
+  ['MW', ['active', 1000]],
+  ['kW', ['active', 1]],
+  ['MVA', ['apparent', 1000]],
+  ['kVA', ['apparent', 1]],
+]);
+
+export function validDay(date) {
+  return (
+    typeof date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date
+  );
+}
+
+// A directory evaluates many events against one clock. Reuse the formatter, never the date.
+const berlinTime = new Intl.DateTimeFormat('de-DE', {
+  timeZone: 'Europe/Berlin',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+export function berlinClock(now = new Date()) {
+  const values = Object.fromEntries(berlinTime.formatToParts(now).map(({ type, value }) => [type, value]));
+  return {
+    day: [values.year, values.month, values.day].join('-'),
+    time: values.hour + ':' + values.minute,
+  };
+}
+
+export function planningDay(now = new Date()) {
+  const today = berlinClock(now).day;
+  return today < MIN_DATE ? MIN_DATE : today;
+}
+
+export function positive(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const raw = String(value).trim();
+  if (!/^\d+(?:[,.]\d{1,6})?$/.test(raw)) return null;
+  const n = Number(raw.replace(',', '.'));
+  return Number.isFinite(n) && n > 0 && n <= 1e9 ? n : null;
+}
+
+export function convert(value, from, to) {
+  const n = positive(value),
+    a = units.get(from),
+    b = units.get(to);
+  if (n === null || !a || !b || a[0] !== b[0]) return null;
+  return (n * a[1]) / b[1];
+}
+
+// A second explicitly entered measure can complement a power request in either system.
+export function pairedUnit(unit) {
+  return (
+    new Map([
+      ['MW', 'MVA'],
+      ['MVA', 'MW'],
+      ['kW', 'kVA'],
+      ['kVA', 'kW'],
+    ]).get(unit) ?? null
+  );
+}
+// Compare at a consistent resolution to avoid threshold drift.
+export function powerAt(request, unit, basis = 'additional', direction = 'draw') {
+  if (!['draw', 'feed'].includes(direction)) return null;
+  if (request.direction !== 'both' && request.direction !== direction) return null;
+  const separate = direction === 'feed' && request.direction === 'both';
+  const power = separate ? request.feedPower : request.power;
+  const u = separate ? request.feedUnit : request.unit;
+  let amount = convert(power, u, unit);
+  if (
+    amount === null &&
+    direction === 'draw' &&
+    request.pairedUnit === pairedUnit(u) &&
+    positive(power) !== null
+  ) {
+    const mate = positive(request.pairedPower);
+    if (mate !== null) {
+      const apparent = u.endsWith('VA') ? Number(String(power).replace(',', '.')) : mate;
+      const active = u.endsWith('W') ? Number(String(power).replace(',', '.')) : mate;
+      if (active <= apparent) amount = convert(mate, request.pairedUnit, unit);
+    }
+  }
+  if (amount === null || !['additional', 'total'].includes(basis)) return null;
+  let previous = 0;
+  if (basis === 'total') {
+    if (request.change === 'increase') {
+      previous = convert(request.existing, request.existingUnit, unit);
+      if (previous === null || direction === 'feed') return null;
+    } else if (request.change !== 'new') return null;
+  }
+  return Math.round((amount + previous) * 1e9) / 1e9;
+}
+
+export const LEVELS = {
+  lv: 'Niederspannung',
+  mv: 'Mittelspannung',
+  hv: 'Hochspannung',
+  ehv: 'Höchstspannung',
+};
+export const BILLING = {
+  ...LEVELS,
+  'hv-mv': 'Umspannung Hoch- auf Mittelspannung',
+  'mv-lv': 'Umspannung Mittel- auf Niederspannung',
+};
+
+export function dayStatus(event, now = new Date()) {
+  if (!event || !validDay(event.date) || event.date < MIN_DATE) return 'unknown';
+  if (
+    event.time != null &&
+    (typeof event.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(event.time))
+  )
+    return 'unknown';
+  const { day, time } = berlinClock(now);
+  if (event.date < day) return 'past';
+  if (event.date > day) return 'future';
+  if (!event.time) return 'today';
+  return event.time <= time ? 'past' : 'today';
+}
+
+// Keep published alternatives apart until the operator confirms the customer class.
+// Never infer billing, meter type or contracted active power from the apparent load.
+function euroAmount(kw, cents) {
+  const magnitude = Math.round(kw * 1e6);
+  if (!Number.isSafeInteger(magnitude) || magnitude < 0 || !Number.isSafeInteger(cents) || cents < 0)
+    return null;
+  const charge = (BigInt(magnitude) * BigInt(cents) + 500000n) / 1000000n;
+  return charge <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(charge) / 100 : null;
+}
+function commercialBranch(request, t, srcs, count, no) {
+  const cfg = t.lowVoltage;
+  const evidence = [t.source, cfg.law, ...(cfg.guidance ? [cfg.guidance] : [])];
+  if (
+    cfg.rule !== 'nav-bkz' ||
+    cfg.exemptKW !== 30 ||
+    t.provisional ||
+    t.per !== 'kW' ||
+    evidence.some((id) => !srcs[id] || srcs[id].policy === 'external' || !validDay(srcs[id].checked))
+  )
+    return no('source', 'Zuschuss und Anwendungsbereich der NAV prüfen.', t);
+  if (request.project !== 'commercial' || request.direction !== 'draw' || request.duration !== 'permanent')
+    return no(
+      'scope',
+      'Das Beispiel gilt für den erstmaligen, dauerhaften Gewerbebezug am Gebäude im Anwendungsbereich der NAV. Unter „Leistung & Sonderfälle“ die Nutzungsdauer prüfen.',
+      t,
+    );
+  const taxable = Math.max(0, Math.round((count - cfg.exemptKW) * 1e6) / 1e6);
+  const groups = cfg.groups
+    ? [
+        ['Gewerbe mit Standardlastprofil', cfg.groups.commercial],
+        ['Sonderkunde mit registrierender Leistungsmessung', cfg.groups.special],
+      ]
+    : [['Niederspannung', t.netCents.lv]];
+  const options = groups.map(([label, price]) => ({
+    label,
+    rate: price / 100,
+    net: euroAmount(taxable, price),
+  }));
+  if (options.some((x) => x.net === null || !(x.rate > 0)))
+    return no('data', 'Die Preisposition muss geprüft werden.', t);
+  return {
+    status: 'conditional',
+    tariff: t,
+    net: null,
+    evidence,
+    lowVoltage: { demand: count, exempt: cfg.exemptKW, chargeable: taxable, options },
+    message: !taxable
+      ? 'Bis 30 kW fällt im Beispiel nach § 11 NAV kein Baukostenzuschuss an. Die Herstellung des Anschlusses kann Kosten verursachen.'
+      : cfg.groups
+        ? 'Zwei alternative Rechenbeispiele. Kundengruppe und Messung beim Betreiber bestätigen lassen.'
+        : 'Rechenbeispiel für einen Gewerbeanschluss in der allgemeinen Versorgung. Geltung der NAV und bestellte Leistung bestätigen lassen.',
+  };
+}
+
+export function quoteBKZ(request, tariffs, sources) {
+  const no = (name, message, tariff = null) => ({ status: name, net: null, message, tariff });
+  const { operator, billing, priceYear: year } = request;
+  if (!operator || !['selected', 'directory', 'verified'].includes(request.operatorBasis))
+    return no('operator', 'Wählen Sie für das Rechenbeispiel einen Netzbetreiber.');
+  if (!['draw', 'both'].includes(request.direction))
+    return no('direction', 'Bei reiner Einspeisung ist der Bezugstarif nicht anwendbar.');
+  if (!Number.isInteger(year) || year < 2027) return no('date', 'Ein Preisjahr ab 2027 ist erforderlich.');
+  const matches = tariffs.filter(
+    (t) =>
+      t.operator === operator &&
+      t.charge === 'bkz' &&
+      t.direction === 'draw' &&
+      t.referenceYear === year &&
+      t.from === year + '-01-01',
+  );
+  if (matches.length !== 1)
+    return no('unavailable', 'Für dieses Jahr liegt kein eindeutiges Preisblatt vor.');
+  const t = matches[0];
+  const src = sources[t.source];
+  if (!src || src.policy === 'external' || !validDay(src.checked))
+    return no('source', 'Quellennachweis prüfen.');
+  const hasLV = billing === 'lv' && Boolean(t.lowVoltage);
+  if ((!hasLV && !Object.hasOwn(t.netCents, billing)) || !Object.hasOwn(BILLING, billing))
+    return no('billing', 'Abrechnungsebene mit dem Netzbetreiber klären.', t);
+  const scope = { hv: ['hv'], 'hv-mv': ['mv', 'hv'], mv: ['mv'], 'mv-lv': ['lv', 'mv'], lv: ['lv'] };
+  if (!scope[billing]?.includes(request.level))
+    return no('billing', 'Abrechnungs- und Spannungsebene explizit abgleichen.', t);
+  if (request.change !== 'new')
+    return no(
+      'change',
+      'Bei einer Erhöhung zuerst die bereits bezahlte und neu zu berechnende Leistung klären.',
+      t,
+    );
+  const count = powerAt(request, t.per, 'additional');
+  if (count === null)
+    return no(
+      'dimension',
+      'Das Preisblatt rechnet in ' + t.per + ' ab. Passende bestellte Bezugsleistung erforderlich.',
+      t,
+    );
+  if (count > 1e6)
+    return no('range', 'Berechnungen sind bis 1.000 MW beziehungsweise 1.000 MVA möglich.', t);
+  if (hasLV) return commercialBranch(request, t, sources, count, no);
+  if (billing === 'lv')
+    return no(
+      'threshold',
+      'In der Niederspannung sind Schwellen, Freigrenzen und die Vertragsbedingungen zu prüfen.',
+      t,
+    );
+  const store = request.project === 'storage';
+  const network = t.networkStorage;
+  if (store && network) {
+    const evidence = sources[network.source];
+    if (
+      network.source === t.source ||
+      evidence?.policy !== 'manual' ||
+      !validDay(evidence.checked) ||
+      t.provisional ||
+      t.per !== 'kW' ||
+      !['mv', 'hv'].includes(billing) ||
+      request.level !== billing ||
+      !network.billing?.includes(billing)
+    )
+      return no('special', 'Eine gesonderte Speicherregel für diese Abrechnungsebene ist nicht belegt.', t);
+    if (request.storage !== 'grid' || request.combined !== 'no' || request.duration !== 'permanent')
+      return no(
+        'special',
+        'Das Speicherbeispiel gilt nur für einen dauerhaften Netzbezug ohne gemeinsamen Netzpunkt mit einer EE-Anlage. Angaben unter „Leistung & Sonderfälle“ prüfen.',
+        t,
+      );
+  } else if (store || request.project === 'mixed')
+    return no(
+      'special',
+      'Speicher und Mischanlagen erfordern eine gesonderte Prüfung von Bezug, Betriebsweise und Vereinbarung.',
+      t,
+    );
+  const cents = t.netCents[billing];
+  if (!Number.isSafeInteger(cents) || cents < 0)
+    return no('data', 'Die Preisposition muss geprüft werden.', t);
+  const amount = Math.round(count * 1e6);
+  if (!Number.isSafeInteger(amount) || !amount) return no('precision', 'Bezugsleistung prüfen.', t);
+  // Round once at the end. Integer micro-units prevent half-cent drift.
+  const total = euroAmount(count, cents);
+  if (total === null) return no('precision', 'Preisposition und Bezugsleistung prüfen.', t);
+  return {
+    status: t.provisional ? 'provisional' : 'example',
+    net: total,
+    tariff: t,
+    rate: cents / 100,
+    count,
+    unit: t.per,
+    source: src.url,
+    evidence: store ? [t.source, network.source] : [t.source],
+    message: store
+      ? 'Beispiel für einen netzgekoppelten Graustromspeicher. Voller bestellter Netzbezug ohne Nachlass angenommen. Die Einspeisung und der Energieinhalt erhöhen diesen Ansatz nicht. Mit dem Netzbetreiber bestätigen.'
+      : 'Rechenbeispiel für den Baukostenzuschuss netto. Abrechnungsebene, Bestellung und Anwendbarkeit bestätigen lassen.',
+  };
+}

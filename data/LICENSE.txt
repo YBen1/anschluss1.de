@@ -2,5 +2,9 @@ Infrastructure and boundary data: © OpenStreetMap contributors.
 Open Database License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
 Attribution and rights: https://www.openstreetmap.org/copyright
 Source extract: https://download.geofabrik.de/europe/germany.html
-Derived database: stations.json, lines.json, boundary.json. See manifest.json for snapshot and transformations.
+Derived database: stations.json, lines.json, boundary.json. Additional simplified line overview: transmission.json (ODbL-1.0). See manifest.json for snapshot and transformations. The spatial extracts in cells/ are compressed subsets of the same ODbL database. See cells.json for the index.
 Redistribution and adaptation subject to ODbL. No capacity or accuracy warranty.
+
+Cartographic context (context.json): Made with Natural Earth, Public Domain.
+https://www.naturalearthdata.com/about/terms-of-use/
+No site, territorial authority or connection information can be inferred from this layer.

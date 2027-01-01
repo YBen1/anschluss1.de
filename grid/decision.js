@@ -1,0 +1,1070 @@
+import { candidateRequest } from './candidate.js';
+import { advanceFor } from './advance.js';
+import { timePlan } from './durations.js';
+import { assessFeed } from './feedlimit.js';
+import { routingFor } from './transfer.js';
+// The eligibility test, timing and evidence status are deliberately independent.
+// A deadline, a map entry or a proximity match can never amount to a connection offer.
+import { contextWorks } from './expansions.js';
+import { lookupRoutes } from './precheck.js';
+import { powerAt, convert, dayStatus, planningDay, validDay, MIN_DATE, quoteBKZ } from './power.js';
+import { explicitOperator, openInputs, number, directionsOf, normalizeProject } from './project.js';
+
+export const METHODS = {
+  repartition: 'Repartierung',
+  prorata: 'Pro Rata je Netzknoten',
+  criteria: 'Kriterienverfahren',
+  maturity: 'Reifegradverfahren',
+  queue: 'Reihenfolge des Eingangs',
+  screening: 'Unverbindliche Vorprüfung',
+  application: 'Anschlussanfrage',
+  flexible: 'Flexible Vereinbarung',
+  individual: 'Einzelfallprüfung',
+  reservation: 'Reservierung',
+};
+export const EVENT_KINDS = {
+  open: 'Antragsbeginn',
+  deadline: 'Antragsschluss',
+  publication: 'Veröffentlichung',
+  decision: 'Rückmeldung',
+  conditional: 'Bei erfüllten Bedingungen',
+  operator: 'Betreiberfrist',
+  announced: 'Ankündigung',
+  tentative: 'Voraussichtlicher Termin',
+  'cycle-end': 'Ende der Runde',
+  maintenance: 'Beginn der Portalwartung',
+  'service-review': 'Portalstatus prüfen',
+};
+export const PHASES = {
+  closed: 'Frist beendet',
+  future: 'Späterer Beginn',
+  open: 'Antragsphase',
+  waiting: 'Ankündigung',
+  tentative: 'Vorläufiger Termin',
+  schedule: 'Jahresrhythmus',
+  follow: 'Nur laufende Anträge',
+  guide: 'Verfahrenshinweis',
+  maintenance: 'Portalwartung angekündigt',
+  hold: 'Reservierung ausgesetzt',
+  undated: 'Kein neuer Termin belegt',
+  check: 'Zeitpunkt prüfen',
+};
+export const FIT = {
+  possible: 'Kriterien passen',
+  clarify: 'Klärung nötig',
+  outside: 'Außerhalb des Profils',
+};
+export const ORIGINS = {
+  additional: 'Zusatzbezug',
+  total: 'Gesamtbezug',
+  rated: 'Anlagenleistung',
+  maxActive: 'Maximale Wirkleistung der Erzeugungsanlage',
+  generator: 'Neue Generator- oder Wechselrichterleistung',
+  sinceStart: 'Bedarf seit Verfahrensbeginn',
+};
+
+export function thresholdFor(list, req) {
+  const threshold =
+    list?.find((t) => t.project === req.project) ?? list?.find((t) => t.project === 'default');
+  return threshold ?? null;
+}
+// WWN ignores the part agreed before the allocation process began. When the history
+// is missing, use only defensible bounds. A range straddling a threshold stays open.
+function sinceStartThreshold(t, req) {
+  if (t.unit !== 'MW' || !['gte', 'lt'].includes(t.op) || req.operator !== 'wwn') return null;
+  const extra = powerAt(req, 'MW', 'additional');
+  const prior = req.change === 'new' ? 0 : req.agreedSinceMW;
+  const activeTotal = powerAt(req, 'MW', 'total');
+  const deltaKnown = extra !== null;
+  const exact = deltaKnown && Number.isFinite(prior) && prior >= 0;
+  const actual = exact ? Math.round((prior + extra) * 1e9) / 1e9 : null;
+  const atLeast = actual ?? (deltaKnown ? extra : null);
+  const atMost = actual ?? activeTotal;
+  const reaches =
+    atLeast !== null && atLeast >= t.value ? true : atMost !== null && atMost < t.value ? false : null;
+  const pass = reaches === null ? null : t.op === 'gte' ? reaches : !reaches;
+  const expected = (t.op === 'gte' ? '≥ ' : '< ') + number(t.value) + ' MW';
+  const breakdown =
+    actual !== null
+      ? (req.change === 'increase'
+          ? number(prior) + ' MW seit Verfahrensbeginn + ' + number(extra) + ' MW zusätzlich = '
+          : '') +
+        number(actual) +
+        ' MW'
+      : !deltaKnown
+        ? 'Wirkleistung in MW offen'
+        : 'Mindestens ' +
+          number(extra) +
+          ' MW' +
+          (atMost !== null ? ' und höchstens ' + number(atMost) + ' MW' : '') +
+          '. Anteil seit Verfahrensbeginn offen';
+  return {
+    actual,
+    unit: t.unit,
+    pass,
+    expected,
+    boundary: actual === t.value,
+    basis: t.basis,
+    reason: breakdown + ' · Schwelle ' + expected,
+  };
+}
+
+export function thresholdResult(t, req) {
+  if (
+    !t ||
+    !['gt', 'gte', 'lt', 'lte'].includes(t.op) ||
+    !Object.hasOwn(ORIGINS, t.basis) ||
+    !Number.isFinite(t.value)
+  )
+    return null;
+  if (t.basis === 'sinceStart') return sinceStartThreshold(t, req);
+  const n =
+    t.basis === 'maxActive'
+      ? convert(req.maxActiveKW, 'kW', t.unit)
+      : t.basis === 'generator'
+        ? convert(req.generatorKW, 'kW', t.unit)
+        : t.basis === 'rated'
+          ? convert(req.ratedPower, req.ratedUnit, t.unit)
+          : powerAt(req, t.unit, t.basis);
+  const any =
+    t.anyDraw === true &&
+    t.basis === 'additional' &&
+    t.op === 'gt' &&
+    t.value === 0 &&
+    directionsOf(req).includes('draw') &&
+    req.power > 0;
+  const checks = { gt: n > t.value, gte: n >= t.value, lt: n < t.value, lte: n <= t.value };
+  const pass = any ? true : n === null ? null : checks[t.op];
+  const expected = any
+    ? 'zusätzlicher Netzbezug'
+    : { gt: '> ', gte: '≥ ', lt: '< ', lte: '≤ ' }[t.op] + number(t.value) + ' ' + t.unit;
+  const actual = n === null ? null : number(n) + ' ' + t.unit;
+  const reason = any
+    ? 'Zusätzlicher Netzbezug angegeben.'
+    : ORIGINS[t.basis] + ' ' + (actual ?? 'in ' + t.unit + ' offen') + ' · Schwelle ' + expected;
+  return { actual: n, unit: t.unit, pass, expected, boundary: n === t.value, reason, basis: t.basis };
+}
+export function evidenceAt(ids, grid, day) {
+  const absent = [],
+    due = [];
+  for (const id of new Set(ids)) {
+    const s = grid.sources[id];
+    if (!s || s.policy === 'external' || !validDay(s.checked) || s.checked > day || !validDay(s.reviewOn))
+      absent.push(id);
+    else if (s.reviewOn <= day) due.push(id);
+  }
+  return { absent, due, current: absent.length === 0 && due.length === 0 && ids.length > 0 };
+}
+function allowedByException(code, r, eligibility) {
+  switch (code) {
+    case 'ee-or-kwk':
+      return r.support === 'yes';
+    case 'green-storage':
+      return r.storage === 'green' && ['storage', 'mixed'].includes(r.project);
+    case 'service':
+      return r.service === 'granted';
+    case 'feed-only-increase':
+      return r.change === 'increase' && r.direction === 'feed';
+    case 'temporary12':
+      return r.duration === 'temporary' && r.durationMonths > 0 && r.durationMonths <= 12;
+    case 'small-draw': {
+      const kw = powerAt(r, 'kW', 'total');
+      return !['mixed', 'storage'].includes(r.project) && kw !== null && kw < eligibility.smallDrawKW;
+    }
+    default:
+      return false;
+  }
+}
+export function applicability(p, r) {
+  const e = p.eligibility;
+  const reasons = [],
+    missing = [],
+    exclusions = [];
+  if (!explicitOperator(r) || !p.operators.includes(r.operator))
+    exclusions.push('Anderer oder ungeklärter Betreiber.');
+  if (r.level === 'auto') missing.push('Anschlussebene auswählen.');
+  else if (!p.levels.includes(r.level)) exclusions.push('Das Profil umfasst andere Spannungsebenen.');
+  if (!e.changes.includes(r.change)) exclusions.push('Der Anschlusstyp ist hier nicht erfasst.');
+  if (e.direction !== 'either' && !directionsOf(r).includes(e.direction))
+    exclusions.push(e.direction === 'draw' ? 'Nur für Bezug.' : 'Nur für Einspeisung.');
+  if (e.projects && !e.projects.includes(r.project))
+    exclusions.push('Die Projektart gehört zu einem anderen Verfahren.');
+  if (e.mixed === 'clarify' && r.project === 'mixed')
+    missing.push('Einordnung der Mischanlage und gemeinsame Leistung klären.');
+  for (const test of e.reviewFor ?? []) {
+    if (test.projects?.includes(r.project) || test.levels?.includes(r.level)) missing.push(test.note);
+  }
+  if (e.scopeCheck) missing.push(e.scopeCheck);
+  if (e.service) {
+    if (r.service === 'granted') exclusions.push('Bestätigte Daseinsvorsorge gesondert prüfen.');
+    else if (r.service !== 'ordinary') missing.push('Ausnahme für ortsnotwendige Daseinsvorsorge prüfen.');
+  }
+  if (e.siteGroup && r.aggregate !== 'yes') {
+    missing.push(
+      e.siteGroup === 'plot'
+        ? 'Gesamten Bedarf des Grundstücks bestätigen.'
+        : 'Leistungsbedarf aller zusammengehörigen Vorhaben bestätigen.',
+    );
+  }
+  if (e.temporary) {
+    if (r.duration === 'unknown') missing.push('Daueranschluss oder Befristung angeben.');
+    if (r.duration === 'temporary') {
+      if (
+        e.temporary === 'exclude' ||
+        (e.temporary === 'exclude12' && r.durationMonths && r.durationMonths <= 12)
+      )
+        exclusions.push('Befristeten Anschluss gesondert prüfen.');
+      else if (!r.durationMonths) missing.push('Dauer der Befristung klären.');
+    }
+  }
+  if (e.storage && (['storage', 'mixed'].includes(r.project) || e.combined)) {
+    if (r.storage === 'unknown') missing.push('Ladestromquelle und Einstufung des Speichers klären.');
+    else if (e.storage !== r.storage)
+      exclusions.push(e.storage === 'green' ? 'Nur für Grünstromspeicher.' : 'Netzladung erforderlich.');
+    else if (r.storage === 'green' && r.direction === 'both')
+      missing.push('Bezug für Hilfsenergie und Beladung abgrenzen.');
+  }
+  if (e.standalone) {
+    if (r.combined === 'yes') exclusions.push('Das Modell setzt einen eigenen Speicheranschluss voraus.');
+    else if (r.combined !== 'no') missing.push('Eigenen Anschluss ohne gemeinsame EEG-Anlage bestätigen.');
+  }
+  if (e.requiresBoth && (r.direction !== 'both' || r.feedPower === null))
+    missing.push('Bezug und Einspeisung der Speicheranlage angeben.');
+  if (e.combined) {
+    if (r.combined === 'no')
+      exclusions.push('Gemeinsamer Netzpunkt mit erneuerbarer Erzeugung erforderlich.');
+    else if (r.combined !== 'yes')
+      missing.push('Gemeinsame Einspeisung aus Speicher und erneuerbarer Erzeugung bestätigen.');
+  }
+  if (e.maxMonths) {
+    if (!r.horizonMonths) missing.push('Umsetzung innerhalb von ' + e.maxMonths + ' Monaten prüfen.');
+    else if (r.horizonMonths > e.maxMonths)
+      exclusions.push('Zeithorizont über ' + e.maxMonths + ' Monate.');
+  }
+  if (e.excludeSupport && r.support === 'yes')
+    exclusions.push('Bestätigten EEG- oder KWKG-Fall im eigenen Verfahren verfolgen.');
+  if (e.anyOf && !e.anyOf.some((c) => allowedByException(c, r, e))) {
+    const unclear = {
+      'ee-or-kwk':
+        r.support === 'unknown' && ['solar', 'wind', 'mixed', 'storage', 'generation'].includes(r.project),
+      'green-storage': r.storage === 'unknown' && ['storage', 'mixed'].includes(r.project),
+      service: r.service === 'unknown',
+      temporary12: r.duration === 'unknown' || (r.duration === 'temporary' && !r.durationMonths),
+      'small-draw':
+        !['mixed', 'storage'].includes(r.project) &&
+        directionsOf(r).includes('draw') &&
+        powerAt(r, 'kW', 'total') === null,
+    };
+    if (e.onlyExceptions && !e.anyOf.some((c) => unclear[c]))
+      exclusions.push('Keine der erfassten Ausnahmen für eine fortlaufende Bearbeitung trifft zu.');
+    else missing.push('Voraussetzungen des fortlaufenden Verfahrens beim Betreiber bestätigen.');
+  }
+  if (e.confirmBasis) missing.push(e.confirmBasis);
+  if (p.buildingDocuments && r.change === 'increase' && r.works === 'unknown')
+    missing.push('Reine Erhöhung oder Erweiterungsbau klären. Davon hängen die Nachweise ab.');
+  if (e.reentry && r.priorAllocation === 'yes')
+    reasons.push(
+      'Frühere Bewerbung dieser Liegenschaft im Bindungszeitraum. Der Verfahrensweg gilt unabhängig von der Leistung.',
+    );
+  const transfer = routingFor(e, r);
+  if (transfer) {
+    reasons.push(transfer.note);
+    if (transfer.state === 'below' || transfer.state === 'other') exclusions.push(transfer.summary);
+    else if (transfer.state === 'check') missing.push(transfer.summary);
+    else reasons.push(transfer.summary);
+  }
+  const secondary = [];
+  for (const limit of [e.ceiling, r.change === 'increase' ? e.onIncrease : null].filter(Boolean)) {
+    const test = thresholdResult(limit, r);
+    if (!test) {
+      missing.push('Weitere Leistungsgrenze klären.');
+      continue;
+    }
+    secondary.push(test);
+    reasons.push(test.reason);
+    if (test.pass === null)
+      missing.push(
+        ORIGINS[limit.basis] + ' in ' + limit.unit + ' zur Prüfung der Zusatzbedingung ergänzen.',
+      );
+    else if (!test.pass)
+      exclusions.push(
+        limit === e.ceiling
+          ? 'Obergrenze dieses Verfahrens überschritten.'
+          : 'Erhöhung für die Teilnahme zu klein.',
+      );
+  }
+  const t = thresholdFor(e.thresholds, r),
+    threshold = thresholdResult(t, r);
+  if (e.thresholds && !threshold) missing.push('Leistungsschwelle ungeklärt.');
+  if (threshold) {
+    reasons.push(threshold.reason);
+    if (e.reviewIncrease && r.change === 'increase' && t.basis === 'total') {
+      const addition = thresholdResult({ ...t, basis: 'additional' }, r);
+      if (addition?.pass === false && threshold.pass === true) {
+        reasons.push(addition.reason);
+        missing.push(
+          'Nur die Gesamtleistung überschreitet die Schwelle. Beim Betreiber bestätigen lassen, ob Gesamtleistung oder Zuwachs maßgeblich ist.',
+        );
+      }
+    }
+    if (e.reviewAtLimit && threshold.boundary)
+      missing.push(
+        'Genaue Grenze von ' +
+          number(t.value) +
+          ' ' +
+          t.unit +
+          ' erreicht. Passenden Zugang und Nachweisklasse bestätigen lassen.',
+      );
+    if (e.reentry && r.priorAllocation === 'yes') {
+      // A prior application in the binding period overrides size, never level or direction.
+    } else if (threshold.pass === null) {
+      if (
+        t.basis === 'sinceStart' &&
+        r.change === 'increase' &&
+        r.agreedSinceMW == null &&
+        powerAt(r, 'MW', 'additional') !== null
+      )
+        missing.push(
+          'Seit Einführung der Repartierung vereinbarten Bezug in MW ergänzen. Für reinen Altbestand 0 eintragen.',
+        );
+      else if (t.basis === 'maxActive')
+        missing.push('Maximale Wirkleistung der Erzeugungsanlage in kW ergänzen.');
+      else if (t.basis === 'generator')
+        missing.push(
+          'Wirkleistung des neu anzuschließenden Generators oder Wechselrichters in kW ergänzen.',
+        );
+      else if (t.basis === 'rated') missing.push('Maßgebliche Anlagenleistung in ' + t.unit + ' ergänzen.');
+      else if (t.basis === 'total' && r.change === 'increase' && r.existing == null)
+        missing.push('Bisherigen vertraglichen Bezug ergänzen.');
+      else
+        missing.push(ORIGINS[t.basis] + ' in ' + t.unit + ' klären. MW und MVA sind verschiedene Größen.');
+    } else if (!threshold.pass) {
+      const local = e.local && thresholdResult(e.local, r);
+      let exception = false;
+      if (threshold.boundary && e.strictBoundary === 'review') {
+        missing.push('Genauer Grenzwert. Maßgebliche Teilnahmebedingungen bestätigen lassen.');
+        exception = true;
+      }
+      if (local?.pass) {
+        missing.push(
+          'Knoten ' +
+            e.local.node +
+            ' prüfen. Bis zur ' +
+            e.local.until +
+            ' gilt dort eine Einzelfallprüfung schon bei ' +
+            local.expected +
+            '.',
+        );
+        exception = true;
+      }
+      if (e.reentry && r.priorAllocation !== 'no') {
+        missing.push(
+          'Gab es für die Liegenschaft in den letzten ' +
+            e.reentry.years +
+            ' Jahren eine Bewerbung in diesem Verfahren?',
+        );
+        exception = true;
+      }
+      if (e.siteGroup && r.aggregate !== 'yes')
+        missing.push('Die Einzelangabe erreicht die Schwelle nicht. Zusammenrechnung prüfen.');
+      else if (!exception)
+        exclusions.push(
+          t.op === 'lte' || t.op === 'lt'
+            ? 'Die Leistung überschreitet die Verfahrensgrenze.'
+            : 'Die Leistung erreicht die Verfahrensschwelle nicht.',
+        );
+    }
+  }
+  if (r.direction === 'both' && e.direction !== 'either')
+    reasons.push(
+      e.direction === 'draw'
+        ? 'Für die Einspeisung ist ein eigener Prüfschritt erforderlich.'
+        : 'Den Bezug gesondert prüfen.',
+    );
+  return {
+    fit: exclusions.length ? 'outside' : missing.length ? 'clarify' : 'possible',
+    reasons,
+    missing,
+    exclusions,
+    threshold,
+    secondary,
+    transfer,
+  };
+}
+export const WINDOW_MODES = {
+  all: 'Alle Verfahren',
+  open: 'Antragsfenster läuft',
+  future: 'Künftiges Antragsfenster',
+  schedule: 'Termin vorbehaltlich Bestätigung',
+  follow: 'Rückmeldung zu früheren Anträgen',
+  review: 'Quellenprüfung fällig',
+};
+export function windowStatus(profile, grid, now = new Date()) {
+  const schedule = procedurePhase(profile, now);
+  const proof = evidenceAt(profile.sources, grid, planningDay(now));
+  const end = schedule.submission.find((e) => e.kind === 'deadline');
+  const unconfirmedHour = requiresHour(schedule);
+  let mode = 'other';
+  if (!proof.current) mode = 'review';
+  else if (schedule.phase === 'open' && end) mode = unconfirmedHour ? 'schedule' : 'open';
+  else if (schedule.phase === 'future' && schedule.submission.some((e) => e.kind === 'open'))
+    mode = 'future';
+  else if (['tentative', 'schedule'].includes(schedule.phase)) mode = 'schedule';
+  else if (
+    ['follow', 'closed'].includes(schedule.phase) &&
+    schedule.next.some((e) => e.kind === 'decision')
+  )
+    mode = 'follow';
+  const next =
+    mode === 'open' || unconfirmedHour
+      ? end
+      : mode === 'future'
+        ? schedule.submission[0]
+        : mode === 'follow'
+          ? schedule.next.find((e) => e.kind === 'decision')
+          : schedule.next[0];
+  return {
+    mode,
+    next,
+    proof,
+    schedule,
+    unconfirmedHour,
+    priority: { open: 0, future: 1, schedule: 2, follow: 3, other: 4, review: 5 }[mode],
+  };
+}
+export function requiresHour(schedule) {
+  return (
+    schedule.phase === 'open' &&
+    schedule.submission?.some((e) => e.kind === 'deadline' && e.state === 'today' && !e.time)
+  );
+}
+export function applicationLabel(row, proof = row.proof) {
+  if (!proof?.current) return 'Quelle prüfen';
+  if (row.intakeDependent) return 'Zuerst Zuteilung klären';
+  if (requiresHour(row)) return 'Heute · Uhrzeit klären';
+  return PHASES[row.phase];
+}
+
+export function procedurePhase(p, now = new Date()) {
+  const day = planningDay(now);
+  const dated = p.events
+    .filter((x) => validDay(x.date) && x.date >= MIN_DATE)
+    .map((e) => ({ ...e, state: dayStatus(e, now) }))
+    .sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')));
+  // A later collection period can still be relevant after an earlier deadline.
+  const deadlines = dated.filter((e) => e.kind === 'deadline');
+  const end = deadlines.find((e) => e.state !== 'past') ?? deadlines.at(-1);
+  const start = dated.filter((e) => e.kind === 'open' && (!end || e.date <= end.date)).at(-1);
+  const past = !!(p.validThrough && day > p.validThrough);
+  const pending = !!(p.validFrom && day < p.validFrom);
+  let phase = 'check';
+  if (past) phase = 'closed';
+  else if (pending) phase = 'future';
+  else if (p.status === 'undated') phase = 'undated';
+  else if (p.status === 'hold') phase = 'hold';
+  else if (p.status === 'follow-up') phase = 'follow';
+  else if (p.status === 'announced') phase = 'waiting';
+  else if (p.status === 'tentative') phase = 'tentative';
+  else if (p.status === 'operator-guide' && dated.some((e) => e.kind === 'maintenance' && e.date <= day))
+    phase = 'maintenance';
+  else if (p.status === 'operator-guide') phase = 'guide';
+  else if (end?.state === 'past') phase = 'closed';
+  else if (p.status === 'recurring') phase = 'schedule';
+  else if (start && (start.state === 'future' || (start.time && start.state === 'today'))) phase = 'future';
+  else if (p.status === 'cycle' && end && ['today', 'future'].includes(end.state)) phase = 'open';
+  const next = dated.filter((e) => ['today', 'future'].includes(e.state));
+  const submission = next.filter((e) => e.kind === 'open' || e.kind === 'deadline');
+  return { phase, dated, next, submission, past, canApplyByDate: phase === 'open' };
+}
+// A pure power increase at this site needs fewer documents than construction work.
+// Preserve the original documents in the directory and derive a copy for a project.
+function projectProcedure(p, r) {
+  if (!p.buildingDocuments || (r.change === 'increase' && r.works === 'no')) return p;
+  const showCondition = r.change === 'increase' && r.works !== 'yes';
+  const added = p.buildingDocuments.map((d) =>
+    showCondition ? 'Nur bei Erweiterungs- oder Zubau · ' + d : d,
+  );
+  return { ...p, documents: [...p.documents, ...added] };
+}
+export function proceduresFor(grid, r, now = new Date()) {
+  if (!explicitOperator(r)) return [];
+  const day = planningDay(now);
+  return grid.procedures
+    .filter((p) => p.operators.includes(r.operator))
+    .map((p) => {
+      const fit = applicability(p, r);
+      const schedule = procedurePhase(p, now);
+      const proof = evidenceAt(p.sources, grid, day);
+      return {
+        onDay: day,
+        profile: projectProcedure(p, r),
+        ...fit,
+        ...schedule,
+        proof,
+        withinWindow:
+          schedule.canApplyByDate && !requiresHour(schedule) && fit.fit === 'possible' && proof.current,
+      };
+    });
+}
+
+export function ruleCheck(rule, r, day) {
+  if (rule.scope === 'data-catalog') return 'outside';
+  if (rule.condition === 'standalone-contract' && (r.storage === 'green' || r.combined === 'yes'))
+    return 'outside';
+  if (
+    (rule.projects && !rule.projects.includes(r.project)) ||
+    (rule.changes && !rule.changes.includes(r.change)) ||
+    (rule.directions && !rule.directions.includes(r.direction)) ||
+    (rule.operators && (!explicitOperator(r) || !rule.operators.includes(r.operator))) ||
+    (rule.to && rule.to < day)
+  )
+    return 'outside';
+  if (rule.levels && r.level !== 'auto' && !rule.levels.includes(r.level)) return 'outside';
+  if (rule.scope === 'mv-including-transformers' && ['lv', 'hv'].includes(r.level) && r.billing === r.level)
+    return 'outside';
+  if (rule.book === 'KraftNAV' && r.project === 'storage') return 'exception';
+  const threshold = rule.threshold ?? null;
+  const result = thresholdResult(threshold, r);
+  if (result?.pass === false) return 'outside';
+  if (
+    rule.condition === 'kraftnav' &&
+    convert(r.ratedPower, r.ratedUnit, 'MW') != null &&
+    convert(r.ratedPower, r.ratedUnit, 'MW') < 100
+  )
+    return 'outside';
+  if (rule.status === 'draft') return 'draft';
+  if (rule.from > day) return 'future';
+  if (
+    rule.minKV ||
+    rule.condition ||
+    result?.pass === null ||
+    (rule.levels && r.level === 'auto') ||
+    (rule.scope === 'mv-including-transformers' &&
+      r.level !== 'mv' &&
+      !((r.level === 'hv' && r.billing === 'hv-mv') || (r.level === 'lv' && r.billing === 'mv-lv')))
+  )
+    return 'conditional';
+  return 'reference';
+}
+export function rulesFor(grid, r, day) {
+  return grid.rules
+    .map((rule) => ({ rule, scope: ruleCheck(rule, r, day), proof: evidenceAt(rule.sources, grid, day) }))
+    .filter((x) => x.scope !== 'outside');
+}
+export function capacityFor(grid, r, procedures, day) {
+  if (!explicitOperator(r)) return [];
+  return grid.capacity
+    .filter(
+      (c) =>
+        c.operator === r.operator &&
+        directionsOf(r).includes(c.direction) &&
+        (r.level === 'auto' || c.levels.includes(r.level)),
+    )
+    .map((record) => {
+      const procedure = procedures.find((x) => x.profile.id === record.process);
+      const closed = record.closedRound;
+      const proof = evidenceAt(closed ? [record.source, closed.terms] : [record.source], grid, day);
+      const archive =
+        (record.asOf < MIN_DATE && !record.validThrough) ||
+        (record.validThrough && record.validThrough < day);
+      const planned = record.kind === 'planned' || (record.availableFrom && record.availableFrom > day);
+      const stale = !proof.current || record.reviewOn <= day || !procedure?.proof.current;
+      const relevant =
+        procedure?.fit === 'possible' &&
+        !!record.validThrough &&
+        record.validThrough >= day &&
+        record.asOf <= day &&
+        r.level !== 'auto' &&
+        !procedure.past &&
+        !archive &&
+        !planned;
+      // A published amount for a round remains a regional budget, including when it is zero.
+      let context = 'indication';
+      if (closed) {
+        // A regional volume published for existing applicants is never open inventory.
+        if (procedure?.fit === 'outside') context = 'outside';
+        else context = stale || day.slice(0, 4) !== String(closed.year) ? 'pastRound' : 'submitted';
+      } else if (archive) context = 'archive';
+      else if (planned) context = 'planned';
+      else if (procedure?.fit === 'outside') context = 'outside';
+      else if (stale || record.asOf > day) context = 'review';
+      else if (record.kind === 'allocation')
+        context = relevant && procedure.withinWindow ? 'allocation' : 'conditional';
+      return { record, proof, context, stale, pointCapacity: null };
+    });
+}
+const matchesDirection = (p, direction) => ['either', direction].includes(p.profile.eligibility.direction);
+const waitingForIntake = (p) => ['closed', 'follow', 'waiting', 'undated'].includes(p.phase);
+function pendingDirections(req, applicable) {
+  return directionsOf(req).filter((direction) => {
+    const entries = applicable.filter((p) => matchesDirection(p, direction));
+    // Preparing documents locally cannot open an upstream operator's intake.
+    const paths = entries.filter(
+      (item) =>
+        !item.profile.intakeGate || !entries.some((other) => other.profile.id === item.profile.intakeGate),
+    );
+    return paths.length && paths.every(waitingForIntake);
+  });
+}
+
+// District exceptions can veto a routing suggestion. An inclusion remains indicative.
+function localEvidence(operator, r, grid, day) {
+  const groups = operator?.localities;
+  if (!groups) return null;
+  const slug = r.locality?.split(':')[1];
+  const excluded = !!slug && Object.hasOwn(groups.excluded, slug);
+  const known = !!slug && (excluded || Object.hasOwn(groups.included, slug));
+  const name = known ? (excluded ? groups.excluded : groups.included)[slug] : null;
+  const current = evidenceAt([groups.source], grid, day).current;
+  const task = excluded
+    ? name + ' ist im Gebietshinweis ausdrücklich ausgenommen. Anderen Netzbetreiber ermitteln.'
+    : !known
+      ? groups.scope === 'city'
+        ? 'Gesamtes Stadtgebiet als Hinweis. Ortsteil und Zuständigkeit am Netzpunkt bestätigen.'
+        : 'Ortsteil am Netzanschluss klären. Der Stadtname allein reicht für die Zuordnung nicht aus.'
+      : current
+        ? name +
+          ' liegt laut Gebietshinweis im Versorgungsbereich. Netzpunkt vom Betreiber bestätigen lassen.'
+        : 'Gebietshinweis für ' + name + ' vor Verwendung erneut abgleichen.';
+  return {
+    name,
+    excluded,
+    current,
+    task,
+    canAddress: known && !excluded && current,
+    source: groups.source,
+  };
+}
+
+// An operator may forward a complete application after the local technical review.
+// No deposit is due merely by entering a power or by reaching the calendar window.
+function reviewReferral(procedure, r, grid, locality) {
+  if (!procedure) return null;
+  const rule = procedure.profile.referral;
+  const limit = thresholdFor(rule.thresholds, r);
+  const test = thresholdResult(limit, r);
+  const addition = thresholdResult({ ...limit, basis: 'additional' }, r);
+  const asymmetric =
+    r.direction === 'both' &&
+    (powerAt(r, 'MW', 'additional', 'feed') === null ||
+      powerAt(r, 'MW', 'additional', 'feed') !== powerAt(r, 'MW', 'additional', 'draw'));
+  const target = grid.operators.find((x) => x.id === rule.operator);
+  const unknown =
+    !target ||
+    !test ||
+    test.pass === null ||
+    !procedure.proof.current ||
+    procedure.fit !== 'possible' ||
+    (r.change === 'increase' && test.pass !== addition?.pass) ||
+    asymmetric ||
+    (locality && !locality.canAddress);
+  const state = unknown ? 'check' : test.pass ? 'conditional' : 'below';
+  const label = target?.name || 'den vorgelagerten Netzbetreiber';
+  const task =
+    state === 'check'
+      ? 'Zuständigkeit, maßgebliche Leistung und mögliche Weiterleitung an ' +
+        label +
+        ' bei der lokalen Stelle klären.'
+      : state === 'below'
+        ? 'Die angegebene Bezugsleistung erreicht die Bedingung für die zusätzliche Weiterleitung nicht.'
+        : 'Erst lokal einreichen. Nach positiver Netzprüfung Weiterleitung an ' +
+          label +
+          ' und die Bedingungen der Kaution bestätigen lassen.';
+  const base = powerAt(r, 'MW', 'additional');
+  const example =
+    state === 'conditional' && r.change === 'new' && base !== null && rule.security.tax === 'unknown'
+      ? 'Falls ' +
+        number(base) +
+        ' MW als Basis gelten, ergeben ' +
+        number(rule.security.amount) +
+        ' €/MW rechnerisch ' +
+        number(Math.round(base * rule.security.amount * 100) / 100) +
+        ' € Kaution. Steuerbasis, Fälligkeit und Rückzahlung offen. Kein Baukostenzuschuss.'
+      : null;
+  return {
+    state,
+    task,
+    example,
+    operator: rule.operator,
+    reason: test?.reason ?? 'Schwelle offen',
+    source: rule.source,
+  };
+}
+
+function chargePointStep(req, rules) {
+  if (req.project !== 'charging' || req.level !== 'lv' || req.direction === 'feed') return null;
+  const review = rules.find((x) => x.rule.id === 'nav-charge');
+  if (!review) return null;
+  const measured = req.chargingKVA;
+  const line = measured ? number(measured, 6) + ' kVA je elektrischer Anlage. ' : '';
+  const current =
+    review.proof.current &&
+    review.rule.status === 'effective' &&
+    !['future', 'draft', 'exception'].includes(review.scope);
+  const task = !current
+    ? 'Aktuelle Vorgaben zur Mitteilung und Zustimmung nach § 19 NAV vor Inbetriebnahme bestätigen.'
+    : !measured
+      ? 'Ladeeinrichtungen vor der Inbetriebnahme mitteilen. Für die Zustimmung die Summe der Bemessungsleistungen je elektrischer Anlage in kVA ergänzen.'
+      : measured > 12
+        ? 'Vor Inbetriebnahme mitteilen und vorherige Zustimmung einholen. Die Äußerungsfrist des Netzbetreibers beträgt zwei Monate nach Eingang. Keine automatische Freigabe.'
+        : 'Vor Inbetriebnahme mitteilen. Die zusätzliche Zustimmungsschwelle über 12 kVA nach § 19 Abs. 2 NAV ist damit nicht überschritten. Weitere Anforderungen separat prüfen.';
+  return {
+    value: measured,
+    consent: !current || !measured ? null : measured > 12,
+    task: line + task,
+    sources: review.rule.sources,
+  };
+}
+
+function applyLocationCheck(result, state) {
+  const { operator: op, req } = result;
+  result.state = state;
+  result.outOfArea = Boolean(
+    result.locality?.excluded || (op && op.states.length && state && !op.states.includes(state)),
+  );
+  result.levelConflict = Boolean(op && req.level !== 'auto' && !op.levels.includes(req.level));
+  if (result.outOfArea || result.levelConflict) {
+    const reason = result.locality?.excluded
+      ? result.locality.task
+      : result.outOfArea
+        ? 'Gebietshinweis und ausgewählten Betreiber am Standort abgleichen.'
+        : 'Die Spannungsebene ist für den ausgewählten Betreiber nicht belegt.';
+    result.message = reason + ' Die Auswahl dient nur als Vergleichsszenario.';
+    // Preserve project prerequisites. Discard jobs and rules unique to the rejected assignment.
+    result.tasks = [
+      ...new Set([reason, ...openInputs(req), ...(result.charging ? [result.charging.task] : [])]),
+    ];
+    if (result.feedCheck) {
+      result.feedCheck = assessFeed({ ...req, feedArea: 'unknown' }, result.rules);
+      result.tasks.push(result.feedCheck.task);
+    }
+    result.rules = result.rules.filter(({ rule }) => !rule.operators?.length);
+    result.referral = null;
+    result.quote = {
+      net: null,
+      message: 'Zuständigkeit am Standort und auf der gewählten Ebene vor der Preisprüfung klären.',
+    };
+    result.zeroRound = [];
+    result.held = false;
+    result.pending = [];
+    result.transfer = null;
+    result.holds = [];
+    result.indicators = [];
+    result.prechecks = [];
+    result.upcoming = [];
+    result.capacity = result.capacity.map((c) => ({ ...c, context: 'outside' }));
+    for (const p of result.applicable) {
+      p.withinWindow = false;
+      p.blocked = true;
+      p.fit = 'clarify';
+      p.missing.unshift(reason);
+    }
+  } else if (!op && req.operator) {
+    result.tasks.unshift(
+      'Die frühere Auswahl ist in diesem Datenstand nicht vorhanden. Betreiber erneut bestimmen.',
+    );
+  }
+  return result;
+}
+
+export function evaluate(grid, input, now = new Date(), context) {
+  const req = normalizeProject(input, now);
+  const day = planningDay(now);
+  const operator = explicitOperator(req)
+    ? (grid.operators.find((x) => x.id === req.operator) ?? null)
+    : null;
+  const project = grid.projects.find((x) => x.id === req.project);
+  if (!project) throw Error('Das Projektprofil fehlt im Datenpaket.');
+  const procedures = proceduresFor(grid, req, now);
+  const applicable = procedures
+    .filter((p) => p.fit !== 'outside')
+    .sort((a, b) => Number(b.fit === 'possible') - Number(a.fit === 'possible'));
+  for (const route of applicable) {
+    const gate = route.profile.intakeGate;
+    if (gate && applicable.some((p) => p.profile.id === gate)) route.intakeDependent = true;
+  }
+  const capacity = capacityFor(grid, req, procedures, day);
+  const rules = rulesFor(grid, req, day);
+  const prechecks = operator ? lookupRoutes(grid, req, (keys) => evidenceAt(keys, grid, day)) : [];
+  const indicators = operator
+    ? (grid.indicators ?? []).filter(
+        (f) =>
+          f.operator === operator.id &&
+          (!f.projects.length || f.projects.includes(req.project)) &&
+          (f.direction === 'unknown' || directionsOf(req).includes(f.direction)),
+      )
+    : [];
+  const allocations = capacity.filter((c) => c.context === 'allocation');
+  const zeroRound =
+    ['fixed', 'flexible'].every((kind) => allocations.some((c) => c.record.availability === kind)) &&
+    allocations.every(
+      (c) =>
+        c.record.value === 0 &&
+        c.record.process === allocations[0].record.process &&
+        c.record.unit === allocations[0].record.unit,
+    )
+      ? allocations
+      : [];
+  const holds = applicable.filter((x) => x.phase === 'hold');
+  const held = holds.some((x) => x.fit === 'possible' && x.proof.current);
+  const pending = pendingDirections(req, applicable);
+  // Surface the unavailable half of a two-way connection before a routine route.
+  if (pending.length) {
+    const blocked = (p) => pending.some((dir) => matchesDirection(p, dir));
+    applicable.sort((a, b) => Number(blocked(b)) - Number(blocked(a)));
+  }
+  const tasks = openInputs(req);
+  const charging = chargePointStep(req, rules);
+  if (charging) tasks.push(charging.task);
+  const feedCheck = assessFeed(req, rules);
+  if (feedCheck) tasks.push(feedCheck.task);
+  const locality = localEvidence(operator, req, grid, day);
+  if (locality) tasks.unshift(locality.task);
+  const referral = reviewReferral(
+    applicable.find((p) => p.profile.referral),
+    req,
+    grid,
+    locality,
+  );
+  if (referral && referral.state !== 'below') tasks.push(referral.task);
+  // A transfer between operator levels can also explain why the selected
+  // application route was excluded. Keep both pieces of evidence available.
+  const owner = procedures.find(
+    (q) =>
+      q.transfer &&
+      q.profile.method === 'application' &&
+      q.profile.eligibility.changes.includes(req.change) &&
+      (q.fit !== 'outside' || q.transfer.state !== 'inside'),
+  );
+  const transfer = owner && {
+    ...owner.transfer,
+    canAddress:
+      owner.transfer.canAddress && owner.proof.current && owner.fit === 'possible' && req.level !== 'auto',
+    current: owner.proof.current,
+    sources: owner.profile.eligibility.handoff ? ['eg-bess', 'vse-bess'] : ['vse-hold'],
+  };
+  if (transfer?.state === 'inside' && !transfer.canAddress)
+    transfer.summary = 'Antragsweg und Voraussetzungen bestätigen.';
+  if (transfer && !transfer.current) {
+    transfer.summary = 'Verfahrensstand und Zuständigkeit erneut bestätigen.';
+    transfer.note = 'Der nächste Prüftermin für mindestens einen Beleg ist erreicht.';
+    transfer.route = null;
+    transfer.other = null;
+  }
+  if (transfer && !transfer.canAddress)
+    tasks.push('Zuständigkeit klären. ' + transfer.summary + ' ' + transfer.note);
+  for (const direction of pending)
+    tasks.push(
+      (direction === 'draw' ? 'Bezug' : 'Einspeisung') +
+        ' · Nächstes Antragsfenster und zu verteilende Leistung beim Betreiber bestätigen lassen.',
+    );
+  if (holds.length)
+    tasks.push('Aktuelle Reservierungslage vor kostenpflichtigen Schritten beim Betreiber klären.');
+  if (operator) {
+    if (grid.actors?.some((a) => a.id === operator.mastr && a.closed === true))
+      tasks.push(
+        'Geschlossenes Verteilernetz. Objektzuordnung und Zugang beim Betreiber separat bestätigen.',
+      );
+    if (req.operatorBasis !== 'verified')
+      tasks.push('Zuständigkeit für den konkreten Netzpunkt beim Betreiber bestätigen.');
+    if (req.level !== 'auto' && !operator.levels.includes(req.level))
+      tasks.push('Für die gewählte Spannungsebene fehlt ein passendes Betreiberprofil.');
+    if (!applicable.length)
+      tasks.push(
+        'Bei diesem Betreiber ist für den Bedarf kein passender Ablauf belegt. Individuelle Anfrage klären.',
+      );
+    for (const p of applicable) {
+      tasks.push(...p.missing);
+      if (requiresHour(p))
+        tasks.push('Die Antragsfrist endet heute. Uhrzeit und Annahme der Unterlagen vorab bestätigen.');
+      if (!p.proof.current) tasks.push('Verfahrensstand beim Betreiber erneut prüfen.');
+    }
+    for (const direction of directionsOf(req)) {
+      if (!applicable.some((p) => ['either', direction].includes(p.profile.eligibility.direction)))
+        tasks.push(
+          (direction === 'draw' ? 'Bezugsweg' : 'Einspeiseweg') + ' separat beim Betreiber klären.',
+        );
+    }
+  } else if (explicitOperator(req)) tasks.push('Netzbetreiber im aktuellen Datenstand nicht erfasst.');
+  if (req.targetDate && req.targetDate < day)
+    tasks.push('Der gewählte Zieltermin ist bereits verstrichen.');
+  const maintenance = applicable.find((p) => p.phase === 'maintenance');
+  const interruption = maintenance
+    ? maintenance.proof.current
+      ? 'Wartung angekündigt. Anmeldung und Bearbeitung im Netzportal sind für diesen Zeitraum ausgesetzt. Den Portalstatus prüfen.'
+      : 'Die Wiederaufnahme nach der Portalwartung ist noch zu bestätigen. Zuerst den Portalstatus prüfen.'
+    : null;
+  if (interruption) tasks.unshift(interruption);
+  const quote = quoteBKZ(req, grid.tariffs, grid.sources);
+  const quoteProof = quote.tariff ? evidenceAt(quote.evidence ?? [quote.tariff.source], grid, day) : null;
+  if (quoteProof && !quoteProof.current) tasks.push('Stand und Gültigkeit des Preisblatts erneut prüfen.');
+  const quoteResult =
+    quoteProof && !quoteProof.current && (quote.net !== null || quote.lowVoltage)
+      ? {
+          ...quote,
+          status: 'review',
+          net: null,
+          lowVoltage: null,
+          message:
+            'Die nächste Prüfung des Preisblatts steht an. Aktuellen Stand beim Betreiber bestätigen.',
+        }
+      : quote;
+  const upcoming = applicable
+    .flatMap((p) => p.next.map((event) => ({ event, profile: p.profile, fit: p.fit, proof: p.proof })))
+    .sort((a, b) =>
+      (a.event.date + (a.event.time ?? '')).localeCompare(b.event.date + (b.event.time ?? '')),
+    );
+  const message =
+    locality && !locality.canAddress
+      ? locality.task
+      : transfer && !transfer.canAddress
+        ? transfer.summary
+        : holds.length
+          ? held
+            ? 'Für dieses Profil hat der Betreiber neue Reservierungen ausgesetzt. Den aktuellen Stand vor der Antragstellung prüfen.'
+            : 'Ein möglicher Reservierungsstopp muss für dieses Vorhaben aktuell geprüft werden.'
+          : zeroRound.length
+            ? `Der Betreiber weist für die reguläre Zuteilung in dieser Runde jeweils 0 ${zeroRound[0].record.unit} feste und flexible Leistung aus. Andere Anschlusswege klären.`
+            : !operator
+              ? 'Zuerst die Zuständigkeit für diesen Netzpunkt klären.'
+              : !applicable.length
+                ? 'Der Weg zur Antragstellung ist für diesen Bedarf noch offen.'
+                : interruption
+                  ? interruption
+                  : pending.length
+                    ? req.direction === 'both' && pending.length === 1
+                      ? (pending[0] === 'draw' ? 'Für den Bezug' : 'Für die Einspeisung') +
+                        ' ist kein neuer Antragszeitraum belegt. Beide Leistungsrichtungen getrennt klären.'
+                      : 'Ein neuer Antragszeitraum ist bislang nicht belegt.'
+                    : applicable.some((x) => x.fit === 'possible' && x.proof.current)
+                      ? 'Passender Verfahrenshinweis. Netzpunkt und Leistung beim Betreiber prüfen lassen.'
+                      : 'Voraussetzungen und aktuellen Verfahrensstand prüfen.';
+  const result = {
+    req,
+    operator,
+    project,
+    day,
+    procedures,
+    applicable,
+    rules,
+    capacity,
+    indicators,
+    prechecks,
+    quote: quoteResult,
+    upcoming,
+    zeroRound,
+    holds,
+    held,
+    pending,
+    charging,
+    feedCheck,
+    locality,
+    referral,
+    transfer: transfer ?? null,
+    pointCapacity: null,
+    completionDate: null,
+    tasks: [...new Set(tasks)],
+    message,
+  };
+  if (
+    context ||
+    locality?.excluded ||
+    (operator && req.level !== 'auto' && !operator.levels.includes(req.level))
+  )
+    applyLocationCheck(result, context?.state ?? null);
+  result.works = contextWorks(grid, result);
+  result.advance = advanceFor(result, (ids) => evidenceAt(ids, grid, day));
+  if (result.advance) result.tasks.push(result.advance.task);
+  result.timePlan = timePlan(grid, result, (ids) => evidenceAt(ids, grid, day));
+  if (result.timePlan) result.tasks.push(result.timePlan.task);
+  if (
+    result.rules.some(({ rule }) => rule.id === 'kraft-50h') &&
+    convert(req.ratedPower, req.ratedUnit, 'MW') === 100
+  )
+    result.tasks.unshift(
+      'Bei genau 100 MW Erzeugernennleistung die abweichende Formulierung von 50Hertz zum Verfahren schriftlich klären.',
+    );
+  return result;
+}
+// Avoid silently choosing the first of several unresolved alternatives.
+export function procedureLead(r) {
+  if (r.outOfArea || r.levelConflict) return { entry: null, title: 'Zuordnung offen', ambiguous: false };
+  const parallel =
+    r.req.direction === 'both' &&
+    ['draw', 'feed'].every((dir) => r.applicable.some((q) => q.profile.eligibility.direction === dir));
+  const live = r.applicable.filter((q) => !waitingForIntake(q));
+  if (r.pending?.length && live.length) {
+    const waiting = r.applicable.find(
+      (q) => waitingForIntake(q) && r.pending.some((dir) => matchesDirection(q, dir)),
+    );
+    if (waiting)
+      return {
+        entry: waiting,
+        parallel,
+        ambiguous: true,
+        title:
+          r.pending[0] === 'draw'
+            ? 'Antragszeitraum für Bezug unbestätigt'
+            : 'Antragszeitraum für Einspeisung unbestätigt',
+      };
+  }
+  const options = live.length ? live : r.applicable;
+  const possible = options.filter((p) => p.fit === 'possible');
+  const focus = possible.length ? possible : options;
+  const multiple = focus.length > 1 && !r.holds.length && !r.zeroRound.length;
+  const entry = r.holds[0] ?? focus[0] ?? null;
+  const title = multiple
+    ? focus.length + ' Verfahrenswege prüfen'
+    : entry?.profile.title || 'Individuell klären';
+  return { entry, title, parallel, ambiguous: multiple };
+}
+const groupRank = { checkFirst: 0, clarify: 1, follow: 2, alternative: 3, unmatched: 4 };
+export function compareOperators(grid, input, { state = null, now = new Date() } = {}) {
+  const req = normalizeProject(input, now);
+  const closed = new Set((grid.actors ?? []).filter((a) => a.closed === true).map((a) => a.id));
+  return grid.operators
+    .filter((op) => !closed.has(op.mastr))
+    .filter((op) => !state || op.states.includes(state))
+    .filter((op) => req.level === 'auto' || op.levels.includes(req.level))
+    .map((op) => {
+      const result = evaluate(grid, candidateRequest(req, op.id), now, { state });
+      const p = result.applicable;
+      let group = 'clarify',
+        why = 'Voraussetzungen oder Aktualität prüfen.';
+      if (result.outOfArea || (result.locality && !result.locality.canAddress)) {
+        group = result.outOfArea ? 'unmatched' : 'clarify';
+        why = result.message;
+      } else if (!p.length) {
+        group = 'unmatched';
+        why = result.prechecks.length
+          ? 'Nur Vorabinformation. Antrag gesondert klären.'
+          : 'Kein passendes Verfahren im geprüften Ausschnitt.';
+      } else if (result.holds.length) {
+        group = result.held ? 'alternative' : 'clarify';
+        why = result.message;
+      } else if (result.zeroRound.length) {
+        group = 'alternative';
+        why = 'In dieser Runde ist die reguläre Vergabemenge null.';
+      } else if (result.pending.length) {
+        group = 'follow';
+        why = result.message;
+      } else if (
+        directionsOf(result.req).every((direction) =>
+          p.some(
+            (x) =>
+              matchesDirection(x, direction) &&
+              x.fit === 'possible' &&
+              x.proof.current &&
+              ['open', 'guide'].includes(x.phase) &&
+              !x.intakeDependent &&
+              !requiresHour(x),
+          ),
+        )
+      ) {
+        group = 'checkFirst';
+        why = 'Ein passender Prüfweg ist belegt. Die Leistung ist offen.';
+      }
+      return { op, group, why, result };
+    })
+    .sort((a, b) => groupRank[a.group] - groupRank[b.group] || a.op.name.localeCompare(b.op.name, 'de'));
+}

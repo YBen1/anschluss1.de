@@ -1,0 +1,397 @@
+import { advanceHTML } from './advance.js';
+import { networkSummary } from './expansion-summary.js';
+import { timingHTML } from './durations.js';
+import { marketPrompt } from './markets.js';
+import { feedHTML } from './feed-view.js';
+import { publicationNote } from './publications.js';
+import { lawNoticeHTML } from './statutes.js';
+import { escapeHTML as h, external } from './markup.js';
+import { number, formatDay, projectLabel, PROJECT_TYPES, DIRECTIONS } from './project.js';
+import { LEVELS, BILLING, dayStatus, planningDay, validDay } from './power.js';
+import { EVENT_KINDS, applicationLabel, requiresHour, METHODS, FIT } from './decision.js';
+
+export const STATUS = {
+  decision: 'Entscheidung',
+  adopted: 'Beschlossen',
+  mandate: 'Gesetzlicher Auftrag',
+  conditional: 'Bedingt',
+  effective: 'In Kraft',
+  draft: 'Entwurf',
+  guidance: 'Hinweis',
+  announced: 'Angekündigt',
+  consultation: 'Konsultation',
+};
+export const CONTEXT = {
+  archive: 'Früherer Kartenstand',
+  submitted: 'Nur für bereits eingereichte Anträge',
+  pastRound: 'Frühere Vergaberunde · Stand prüfen',
+  planned: 'Geplant',
+  overview: 'Übersicht',
+  indication: 'Unverbindlicher Hinweis',
+  review: 'Aktualität prüfen',
+  conditional: 'Nur unter Bedingungen',
+  allocation: 'Regionaler Vergaberahmen',
+  outside: 'Hier nicht anwendbar',
+};
+export const REVIEW = {
+  guide: 'Hinweis',
+  maintenance: 'Portalstatus prüfen',
+  waiting: 'Ankündigung',
+  follow: 'Folgetermin',
+  tentative: 'Vorläufig',
+  schedule: 'Jahresrhythmus',
+  open: 'Runde',
+  closed: 'Abgelaufen',
+  check: 'Zeit prüfen',
+};
+export const GROUPS = {
+  checkFirst: 'Prüfweg belegt',
+  clarify: 'Details klären',
+  follow: 'Folgerunde prüfen',
+  alternative: 'Alternative prüfen',
+  unmatched: 'Verfahren offen',
+};
+const money = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+export const euro = (n) => (Number.isFinite(n) ? money.format(n) : 'Offen');
+export const levelsText = (levels) => levels.map((x) => LEVELS[x]).join(' · ');
+export const billText = (k) => BILLING[k] ?? 'Offen';
+export const pill = (name, tone = '') => '<span class="state ' + tone + '">' + h(name) + '</span>';
+export const eventTime = (e) => formatDay(e.date) + (e.time ? ' · ' + e.time + ' Uhr (Berlin)' : '');
+export const list = (xs) =>
+  '<ul class="plain-list">' +
+  xs
+    .filter(Boolean)
+    .map((y) => '<li>' + h(y) + '</li>')
+    .join('') +
+  '</ul>';
+export const def = (label, value) =>
+  '<div><dt>' + h(label) + '</dt><dd>' + h(value || 'Offen') + '</dd></div>';
+export function source(grid, id, label) {
+  const s = grid.sources[id];
+  return s ? external(s.url, label || s.title) : 'Quelle derzeit offen';
+}
+export function sources(grid, keys = [], full = false) {
+  const ids = [...new Set(keys)].filter((k) => grid.sources[k]);
+  if (!ids.length) return '<p class="hint">Quellennachweis offen.</p>';
+  const day = planningDay();
+  const items = ids
+    .map((id) => {
+      const s = grid.sources[id];
+      const version = [s.version, s.published ? 'veröffentlicht ' + formatDay(s.published) : null]
+        .filter(Boolean)
+        .join(' · ');
+      return `<li>${source(grid, id)}<small>${h(s.publisher)} · ${h(s.ref)}</small>${version ? '<small>' + h(version) + '</small>' : ''}<small>Geprüft ${formatDay(s.checked)} · ${day >= s.reviewOn ? 'Überprüfung fällig' : 'Wiedervorlage'} ${formatDay(s.reviewOn)}</small></li>`;
+    })
+    .join('');
+  const rows = '<ul class="evidence-list">' + items + '</ul>';
+  return full
+    ? rows
+    : `<details class="evidence"><summary>${ids.length} ${ids.length === 1 ? 'Quelle' : 'Quellen'} ansehen</summary>${rows}</details>`;
+}
+export function timeline(events, now = new Date()) {
+  if (!events.length) return '';
+  return (
+    '<ol class="timeline">' +
+    events
+      .map((e) => {
+        const state = dayStatus(e, now);
+        return `<li class="${h(state)}"><div><time datetime="${h(e.date)}">${h(eventTime(e))}</time> ${state === 'past' ? pill('Verstrichen') : ''}</div><div><b>${h(EVENT_KINDS[e.kind] || 'Termin')}</b><p>${h(e.label)}</p></div></li>`;
+      })
+      .join('') +
+    '</ol>'
+  );
+}
+export function lowVoltageHTML(quote) {
+  const example = quote.lowVoltage;
+  if (!example) return '';
+  const { demand, exempt, chargeable, options } = example;
+  const formula =
+    chargeable > 0
+      ? h(number(demand)) + ' kW − ' + h(number(exempt)) + ' kW = ' + h(number(chargeable)) + ' kW'
+      : 'Bis ' + h(number(exempt)) + ' kW · 0 kW berechenbar';
+  const lines =
+    chargeable > 0
+      ? options
+          .map(
+            ({ label, net, rate }) =>
+              `<li><div><strong>${h(label)}</strong><small>${h(number(chargeable))} kW × ${h(euro(rate))} / kW</small></div><b>${h(euro(net))}</b></li>`,
+          )
+          .join('')
+      : '';
+  return (
+    '<div class="lv-amounts"><strong>' +
+    formula +
+    '</strong>' +
+    (lines ? '<ul>' + lines + '</ul>' : '') +
+    '<p class="hint">Nur Baukostenzuschuss netto für dauerhaften Gewerbebezug. Bau und Anschluss separat kalkulieren.</p></div>'
+  );
+}
+export function billingNote(grid, quote, req) {
+  const { tariff: t } = quote;
+  return `<section class="quote"><h3>Baukostenzuschuss</h3>${
+    quote.net != null
+      ? '<div class="big-number">' +
+        h(euro(quote.net)) +
+        ' <small>netto</small></div><p>' +
+        number(quote.count) +
+        ' ' +
+        h(quote.unit) +
+        ' × ' +
+        euro(quote.rate) +
+        ' / ' +
+        h(quote.unit) +
+        ' · ' +
+        h(billText(req.billing)) +
+        '</p>'
+      : ''
+  }
+ <p>${h(quote.message)}</p>
+ ${lowVoltageHTML(quote)}
+ ${t ? `<p class="hint">${t.provisional ? 'Vorläufiges Preisblatt' : 'Preisblatt'} ${t.referenceYear} · ${h(t.qualification)}</p>${sources(grid, quote.evidence ?? [t.source])}` : ''}
+ ${quote.net != null ? '<p class="hint">Getrennt von Tiefbau, Verstärkung, übrigen Anschlusskosten und eigenen Szenarien. Nicht doppelt ansetzen.</p>' : ''}</section>`;
+}
+export function ruleHTML(grid, x) {
+  const { rule: u, scope } = x;
+  const label = {
+    exception: 'Ausnahme',
+    conditional: 'Anwendbarkeit prüfen',
+    draft: 'Entwurf',
+    future: 'Ab ' + formatDay(u.from),
+  };
+  return `<details class="text-row"><summary><span><small>${h(u.book)} · ${h(u.ref)}</small>${h(u.title)}</span>
+ ${pill(label[scope] ?? STATUS[u.status], ['conditional', 'draft', 'future', 'exception'].includes(scope) ? 'caution' : '')}</summary>
+ <div class="reading">${!x.proof?.current && x.proof ? '<p class="notice warn">Aktualität der Quelle erneut prüfen.</p>' : ''}
+ ${lawNoticeHTML(grid, u)}
+ <p>${h(u.impact)}</p><p><strong>Für das Projekt</strong> · ${h(u.required)}</p>
+ ${u.to ? '<p class="hint">Im Katalog berücksichtigt bis ' + formatDay(u.to) + '.</p>' : ''}
+ ${u.event ? timeline([u.event]) : ''}${sources(grid, u.sources)}</div></details>`;
+}
+export function topicHTML(grid, u) {
+  return `<article class="topic"><div class="row-title"><h3>${h(u.title)}</h3>${pill(STATUS[u.status], ['draft', 'announced', 'consultation'].includes(u.status) ? 'caution' : '')}</div><p>${h(u.effect)}</p>
+ ${timeline(u.events || [])}${sources(grid, u.sources)}</article>`;
+}
+function currentLink(grid, key, day) {
+  const ref = grid.sources[key];
+  return ref && validDay(ref.checked) && ref.checked <= day && validDay(ref.reviewOn) && ref.reviewOn > day;
+}
+// A procedure-specific portal belongs to its verified route only. A second
+// generic link in the operator heading would bypass the review and scope checks.
+export function operatorPortal(grid, r) {
+  const key = r.operator?.portal;
+  if (!key || r.outOfArea || r.levelConflict || !currentLink(grid, key, r.day)) return null;
+  if (
+    r.procedures?.some((x) => x.profile.entryLink === key) ||
+    r.prechecks?.some((p) => p.route.link === key)
+  )
+    return null;
+  // A specialised information page can also be the operator's default URL.
+  // Show it only when its procedure applies to this project.
+  const scoped = r.procedures?.filter((p) => p.profile.sources.includes(key)) ?? [];
+  if (
+    scoped.length &&
+    !scoped.some(
+      (p) =>
+        p.fit !== 'outside' &&
+        p.threshold?.pass !== false &&
+        p.proof.current &&
+        (p.profile.operatorSources?.[r.operator.id] ?? p.profile.sources[0]) === key,
+    )
+  )
+    return null;
+  return key;
+}
+export function applicationLinks(grid, x) {
+  if (
+    !x.proof.current ||
+    x.blocked ||
+    x.fit === 'outside' ||
+    !['open', 'guide'].includes(x.phase) ||
+    requiresHour(x)
+  )
+    return [];
+  return [x.profile.entryLink, ...(x.profile.forms ?? [])].filter(
+    (k) => k && currentLink(grid, k, x.onDay),
+  );
+}
+export function procedureHTML(grid, x, operator) {
+  const links = applicationLinks(grid, x);
+  const p = x.profile,
+    special = p.operatorSources?.[operator];
+  const keep = special
+    ? p.sources.filter((k) => k === special || !Object.values(p.operatorSources).includes(k))
+    : p.sources;
+  const state =
+    x.fit === 'outside'
+      ? 'neutral'
+      : x.fit === 'possible' &&
+          !x.intakeDependent &&
+          x.proof.current &&
+          !requiresHour(x) &&
+          ['guide', 'open'].includes(x.phase)
+        ? 'ok'
+        : 'caution';
+  return `<section class="proceed">
+ <div class="row-title"><h3>${h(p.title)}</h3>${pill(applicationLabel(x), state)}</div>
+ <small>${h(METHODS[p.method])} · ${h(levelsText(p.levels))}</small>
+ <p>${h(p.summary)}</p>
+ ${!x.proof.current ? '<p class="notice warn">Erneute Quellenprüfung fällig. Frist vor der Antragstellung bestätigen.</p>' : ''}
+ <div class="fit-note ${state}"><strong>${h(x.phase === 'hold' && x.fit === 'possible' ? 'Profil vom Hinweis betroffen' : FIT[x.fit])}</strong>
+ ${list([...x.reasons, ...x.missing, ...x.exclusions])}</div>
+ <p><strong>Nächster Schritt</strong> · ${h(p.next)}</p>
+ ${timeline(x.dated)}
+ <details class="evidence"><summary>Vergabe, Nachweise &amp; Kosten</summary>
+ <div class="reading"><p>${h(p.qualification)}</p>
+ <dl class="facts-list">${def('Vergabe', p.allocation)}${p.criteria ? def('Kriterien', p.criteria.join(' · ')) : ''}
+ ${def('Kosten oder Sicherheit', p.fees)}${def('Bindung und Verfall', p.reservation)}
+ ${def('Bei Engpässen', p.alternative)}${p.contact ? def('Kontakt', p.contact) : ''}</dl>
+ <h4>Erforderliche Unterlagen prüfen</h4>${list(p.documents)}</div></details>
+ ${links.includes(p.entryLink) ? '<div class="inline-links">' + source(grid, p.entryLink, p.channel === 'form' ? 'Formular beim Betreiber ansehen' : 'Betreiberportal ansehen') + '</div>' : ''}
+ ${
+   p.forms?.some((key) => links.includes(key))
+     ? '<div class="inline-links">' +
+       p.forms
+         .filter((key) => links.includes(key))
+         .map((key) => source(grid, key, grid.sources[key].title))
+         .join(' ') +
+       '</div>'
+     : ''
+ }
+ ${sources(grid, keep)}
+ </section>`;
+}
+export function capacityHTML(grid, result) {
+  const records = result.capacity.filter((x) => x.context !== 'outside');
+  const blank =
+    '<p class="hint">Keine aktuelle Leistung für diesen Standort belegt. Eine Netzverträglichkeitsprüfung beim Betreiber anfordern.</p>';
+  if (!records.length) return blank;
+  const groups = Map.groupBy
+    ? Map.groupBy(records, (x) => x.context)
+    : records.reduce((m, x) => m.set(x.context, [...(m.get(x.context) || []), x]), new Map());
+  return (
+    blank +
+    Array.from(groups.entries())
+      .map(([context, arr]) => {
+        const rows = arr
+          .map(
+            ({
+              record: c,
+            }) => `<tr><td>${h(c.area)}<small>${c.kv ? c.kv + ' kV' : h(levelsText(c.levels))}</small></td>
+ <td>${h(DIRECTIONS[c.direction])}<small>${h({ fixed: 'fest', flexible: 'flexibel' }[c.availability] || 'Bindung offen')}</small></td>
+ <td><strong>${h(c.original)}</strong></td><td>${formatDay(c.asOf)}</td></tr>`,
+          )
+          .join('');
+        return `<h4 class="data-group">${h(CONTEXT[context])}</h4>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Regionale Kapazitätsdaten"><table><thead><tr><th>Gebiet</th><th>Richtung</th><th>Angabe</th><th>Stand</th></tr></thead><tbody>${rows}</tbody></table></div>
+  ${[...new Set(arr.map((x) => x.record.restriction))].map((x) => '<p class="hint">' + h(x) + '</p>').join('')}
+  ${sources(
+    grid,
+    arr.flatMap(({ record }) =>
+      record.closedRound ? [record.source, record.closedRound.terms] : [record.source],
+    ),
+  )}`;
+      })
+      .join('')
+  );
+}
+export function operatorHead(grid, r) {
+  const op = r.operator;
+  if (!op) return '';
+  return `<div class="operator-id"><div><h3>${h(op.legal)}</h3><small>${h(op.area)} · ${h(op.mastr)}</small></div><div class="inline-links">
+ ${operatorPortal(grid, r) ? source(grid, op.portal, grid.sources[op.portal].title) : ''}
+ ${op.map && currentLink(grid, op.map, r.day) && !r.outOfArea && !r.levelConflict && op.map !== op.portal && !r.prechecks?.some((p) => p.route.link === op.map) ? source(grid, op.map, grid.sources[op.map].title) : ''}
+ ${source(grid, op.registry, 'Marktstammdatenregister')}</div></div>`;
+}
+export function indicatorHTML(grid, rows, day = planningDay()) {
+  if (!rows.length) return '';
+  const comparison = { gt: 'Über ', gte: 'Mindestens ', exact: '', approximate: 'Etwa ' };
+  return rows
+    .map((f) => {
+      const op = grid.operators.find((o) => o.id === f.operator);
+      const ref = grid.sources[f.source];
+      const label = f.metric === 'expansion' ? 'Ausbauziel' : 'Nachfrage';
+      const value = comparison[f.comparison] + number(f.value) + ' ' + f.unit;
+      return `<div class="indicator-line"><div><small>${h(op?.name)} · ${h(label)}</small><strong>${h(value)}</strong><small>${h(f.period)}</small></div>
+    <div><h4>${h(f.title)}</h4><p>${h(f.area)}. ${h(f.qualification)}</p><small>${source(grid, f.source, 'Originalangabe')} · Geprüft ${formatDay(ref.checked)}${ref.reviewOn <= day ? ' · Aktualisierung fällig' : ''}</small></div></div>`;
+    })
+    .join('');
+}
+export function precheckHTML(grid, r) {
+  if (!r.prechecks?.length || r.outOfArea || r.levelConflict) return '';
+  return `<section class="prechecks"><h3>Vorabfrage beim Betreiber</h3>
+ <p class="hint">Die Grenzen beschreiben, was sich abfragen lässt. Eine freie Leistung am Standort ist damit nicht belegt.</p>
+ ${r.prechecks
+   .map((x) => {
+     const v = x.route,
+       manual = !x.proof.current || ['outside', 'boundary'].includes(x.fit),
+       target = grid.sources[manual ? v.sources[0] : v.link];
+     const text = ['day', 'quick'].includes(x.route.kind)
+       ? 'Auskunft aufrufen'
+       : x.route.kind === 'map'
+         ? 'Kartenhinweise öffnen'
+         : 'Entfernung prüfen';
+     const warning = !x.proof.current || ['boundary', 'outside', 'input', 'scope'].includes(x.fit);
+     return `<article data-route="${h(v.id)}">
+   <div class="route-header"><b>${h(x.direction)}${x.reason ? ' · ' + h(x.reason) : ''}</b>${pill(x.status, warning ? 'caution' : '')}</div>
+   <p>${h(v.title)} · ${h(['day', 'quick'].includes(v.kind) ? x.range.split(' · ')[0] : x.range)}${r.req.level === 'auto' && ['day', 'quick'].includes(v.kind) ? ' · ' + h(levelsText(v.levels)) : ''}</p>
+   <p>${h(x.next)}</p>
+   ${x.detail ? '<p>' + h(x.detail) + '</p>' : ''}
+   <p class="hint">${h(v.caveat)}</p>
+   <div class="inline-links">${target ? external(target.url, manual ? 'Betreiberhinweis' : text) : ''}<small>${h(x.access)}</small></div>
+   ${sources(grid, v.sources)}
+  </article>`;
+   })
+   .join('')}
+ <p class="hint">Externe Dienste öffnen sich auf Wunsch. Anschluss1 übergibt keine Projektwerte über diese Links.</p>
+ </section>`;
+}
+function localProcedures(grid, r) {
+  if (r.outOfArea || r.levelConflict)
+    return '<h3>So geht es weiter</h3><p>Unter „Vorhaben“ Ort, Netzebene und Betreiber prüfen. In der Anfrage bleibt der Empfänger offen.</p>';
+  return `<h3>Verfahren &amp; Termine</h3>
+ ${r.applicable.map((p) => procedureHTML(grid, p, r.operator.id)).join('') || '<p>Für den gewählten Betreiber und Bedarf liegt kein passender Verfahrensnachweis vor.</p>'}
+ ${
+   r.procedures.length !== r.applicable.length
+     ? '<details class="evidence"><summary>Andere Verfahren und Ausschlüsse</summary>' +
+       r.procedures
+         .filter((x) => x.fit === 'outside')
+         .map((p) => procedureHTML(grid, p, r.operator.id))
+         .join('') +
+       '</details>'
+     : ''
+ }
+ <h3>Leistung am Standort</h3>${capacityHTML(grid, r)}${publicationNote(grid, r)}
+ ${networkSummary(r.works, (keys) => sources(grid, keys))}
+ ${r.indicators?.length ? '<h3>Regionales Umfeld</h3><p class="hint">Aus diesen Angaben lässt sich keine freie Leistung ableiten.</p>' + indicatorHTML(grid, r.indicators, r.day) : ''}
+ ${advanceHTML(r.advance, (keys) => sources(grid, keys), euro)}
+ ${billingNote(grid, r.quote, r.req)}`;
+}
+export function assessmentHTML(grid, r) {
+  const localMessage = r.locality && r.message.includes(r.locality.task);
+  const event = marketPrompt(grid, r.req, r.day);
+  const remaining = r.tasks.filter(
+    (t) =>
+      !r.message.includes(t) &&
+      t !== r.locality?.task &&
+      t !== r.referral?.task &&
+      t !== r.charging?.task &&
+      t !== r.feedCheck?.task,
+  );
+  return `<div class="reading">
+ <p class="subline">${h(PROJECT_TYPES[r.req.project])} · ${h(projectLabel(r.req))} · ${h(LEVELS[r.req.level] || 'Netzebene offen')}</p>
+ ${operatorHead(grid, r)}
+ <p class="notice${(r.transfer && !r.transfer.canAddress) || (r.locality && !r.locality.canAddress) || r.outOfArea || r.levelConflict || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
+ ${localMessage ? sources(grid, [r.locality.source]) : r.locality ? '<section class="district-check"><h3>Gebietshinweis</h3><p>' + h(r.locality.task) + '</p>' + sources(grid, [r.locality.source]) + '</section>' : ''}
+ ${feedHTML(r.feedCheck, r.feedCheck ? sources(grid, r.feedCheck.sources) : '')}
+ ${r.charging ? '<section class="charging-review"><h3>Ladeeinrichtungen · § 19 NAV</h3><p>' + h(r.charging.task) + '</p>' + sources(grid, r.charging.sources) + '</section>' : ''}
+ ${r.referral ? '<section class="upstream-review"><h3>Nach der lokalen Prüfung</h3><p>' + h(r.referral.reason) + '</p><p>' + h(r.referral.task) + '</p>' + (r.referral.example ? '<p class="notice">' + h(r.referral.example) + '</p>' : '') + sources(grid, [r.referral.source]) + '</section>' : ''}
+ ${r.transfer ? '<section class="operator-transfer"><h3>Antragsweg</h3><p>' + (r.transfer.canAddress ? h(r.transfer.summary) + ' ' : '') + h(r.transfer.note) + '</p>' + sources(grid, r.transfer.sources) + '</section>' : ''}
+ ${event ? '<section class="next-bid"><h3>Bei geplanter Teilnahme</h3><p><strong>' + h(event.label) + '</strong><br>' + h(event.caption) + '</p><button class="text-button" data-project-market="' + h(event.track) + '">Ausschreibungen vergleichen →</button></section>' : ''}
+ ${precheckHTML(grid, r)}
+ ${localProcedures(grid, r)}
+ <h3>${r.timePlan?.rough ? 'Zeitrahmen der Grobplanung' : r.timePlan && !r.timePlan.build ? 'Zeitrahmen des Verfahrens' : 'Inbetriebnahme'}</h3>
+ ${timingHTML(r.timePlan, (keys) => sources(grid, keys))}
+ <p>${r.req.targetDate ? 'Ihr Wunschdatum ist der ' + formatDay(r.req.targetDate) + '. ' : ''}Ein belastbarer Fertigstellungstermin liegt nicht vor. Antrags- und Antwortfristen sind getrennt von Planung, Beschaffung und Bau zu prüfen.</p>
+ ${remaining.length ? '<h3>Offene Punkte</h3>' + list(remaining) : ''}
+ <h3>Recht und Technik</h3><p class="hint">Auswahl von Prüfpunkten für das Vorhaben. Besondere Voraussetzungen und Übergangsregeln am Original prüfen.</p>
+ ${r.rules.map((x) => ruleHTML(grid, x)).join('')}</div>`;
+}

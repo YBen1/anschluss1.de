@@ -1,3 +1,4 @@
+import { external } from './grid/markup.js';
 // Official WMS feature information; all rendered text is escaped, never upstream HTML.
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=s=>s.toLowerCase().replace(/[^a-z0-9äöü]/g,'');
@@ -47,7 +48,7 @@ export function parseParcelFeatures(text,provider){
 }
 export function parcelDescription(parcel){return `Flurstück ${parcel.number||parcel.reference}${parcel.district?' · Gemarkung '+parcel.district:''}${parcel.section?' · Flur '+parcel.section:''}`;}
 export function parcelSummaryHTML(parcel,links=true){
-  return `<strong>${escape(parcelDescription(parcel))}</strong>${parcel.reference?`<br>Kennzeichen: ${escape(parcel.reference)}`:''}${parcel.area?`<br>Amtliche Fläche: ${escape(new Intl.NumberFormat('de-DE').format(Number(parcel.area)))} m²`:''}<br>${links?`<a href="${escape(parcel.source)}" target="_blank" rel="noopener">${escape(parcel.attribution)}</a> · <a href="${escape(parcel.licenseUrl)}" target="_blank" rel="noopener">${escape(parcel.license)}</a>`:escape(parcel.attribution)+' · '+escape(parcel.license)}`;
+  return `<strong>${escape(parcelDescription(parcel))}</strong>${parcel.reference?`<br>Kennzeichen: ${escape(parcel.reference)}`:''}${parcel.area?`<br>Amtliche Fläche: ${escape(new Intl.NumberFormat('de-DE').format(Number(parcel.area)))} m²`:''}<br>${links?external(parcel.source,parcel.attribution)+' · '+external(parcel.licenseUrl,parcel.license):escape(parcel.attribution)+' · '+escape(parcel.license)}`;
 }
 export function setupParcelSelection({map,button,panel,checkbox,getProviders,getSite,onSelect,onMode}){
   let enabled=false,revision=0,controller=null,pending=null,lastPoint=null,group=[];
