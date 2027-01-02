@@ -775,6 +775,7 @@ async function renderComparison(focus = null) {
         cards +
         '</div>' +
         compareNotice();
+      netData.comparison(root, entries, grid.meta.version);
       if (focus === 'mode') root.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
       if (focus === 'removed')
         (root.querySelector('[data-load]') ?? $('back-plan')).focus({ preventScroll: true });
@@ -818,6 +819,7 @@ $('comparison').addEventListener('click', (e) => {
   const row = comparisonRows.find((x) => x.site.id === (d.remove ?? d.load ?? d.reviewSite));
   if (!row) return;
   if (d.remove) {
+    netData.forgetSite(row.site.id);
     saved = saved.filter((x) => x.id !== row.site.id);
     $('compare-count').textContent = String(saved.length);
     persistWorkspace();

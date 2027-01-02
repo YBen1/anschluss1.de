@@ -94,6 +94,7 @@ function checklistHTML(r, marked, grid) {
  <button class="text-button" data-review-details>Prüfgrundlagen öffnen →</button>
  ${documents?.start(grid, r) || ''}
  ${documents?.terms?.start(grid,r) || ''}
+ ${documents?.annual?.start(grid,r) || ''}
  <div class="row-title"><h3>Unterlagen &amp; Aufgaben</h3><span class="task-count" role="status">${count} / ${total}</span></div>
  <progress id="done-count" value="${count}" max="${total}" aria-label="Erledigte Prüfschritte"></progress>
  ${html}${sources(grid, projectSources(grid, r))}
@@ -400,6 +401,7 @@ export function setupNetData({
     }
     if (e.target.closest('[data-open-papers]')) forms('technical');
     if (e.target.closest('[data-open-terms]')) forms('terms');
+    if (e.target.closest('[data-open-annual]')) forms('annual');
     if (e.target.closest('[data-main-papers]')) forms('forecast');
     if (e.target.closest('[data-open-scores]')) forms('evidence');
     if (e.target.closest('[data-battery-portal]')) forms('battery');
@@ -451,6 +453,7 @@ export function setupNetData({
     if (!getSite()) request = null;
   });
   function clear() {
+    documents?.replies?.clear();
     cache = {};
     marked.clear();
     request = null;
@@ -472,6 +475,12 @@ export function setupNetData({
       if (grid) openDialog(titleEntry.site.name || 'Standort', assessmentHTML(grid, titleEntry.result), titleEntry.result);
     },
     marks,
+    comparison(root, entries, version) {
+      documents?.replies?.attach({ root, entries, version, body, dialog, openDialog });
+    },
+    forgetSite(id) {
+      documents?.replies?.forget(id);
+    },
     getGrid: () => grid,
   };
 }
