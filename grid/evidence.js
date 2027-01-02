@@ -254,7 +254,8 @@ export function operatorPortal(grid, r) {
 }
 export function applicationLinks(grid, x) {
   if ((x.profile.eligibility?.berlinPath || x.profile.readiness ||
-      x.profile.id?.startsWith('edis-lv-') || x.profile.id?.startsWith('swd-')) &&
+      ['mit-grey', 'mit-mv-load', 'mit-hv-load'].includes(x.profile.id) ||
+      x.profile.id?.startsWith('evc-') || x.profile.id?.startsWith('edis-lv-') || x.profile.id?.startsWith('swd-')) &&
       x.fit !== 'possible') return [];
   if (
     !x.proof.current ||
@@ -423,6 +424,7 @@ export function procedureHTML(grid, x, operator) {
  ${timeline(x.dated)}
  <details class="evidence"><summary>Vergabe, Nachweise &amp; Kosten</summary>
  <div class="reading"><p>${h(p.qualification)}</p>
+ ${p.storageHints && x.fit === 'possible' && x.phase === 'guide' && x.proof.current && !x.blocked ? '<div class="filing-note"><strong>Datenblatt und Speicherbetrieb</strong>' + list(p.storageHints) + source(grid, 'mit-store', 'Betriebsvorgaben') + ' · ' + source(grid, 'mit-rule-index', 'Formulare nach Netzebene') + '</div>' : ''}
  <dl class="facts-list">${def('Vergabe', p.allocation)}${p.criteria ? def('Kriterien', p.criteria.join(' · ')) : ''}
  ${def('Kosten oder Sicherheit', p.fees)}${def('Bindung und Verfall', p.reservation)}
  ${def('Bei Engpässen', p.alternative)}${p.contact ? def('Kontakt', p.contact) : ''}</dl>
@@ -483,7 +485,11 @@ export function capacityHTML(grid, result) {
 export function operatorMap(grid, r) {
   const op = r.operator,
     key = op?.map;
-  if (!key || r.outOfArea || r.levelConflict || key === op.portal || !currentLink(grid, key, r.day))
+  // The EVC address lookup also resolves negative district matches. It never
+  // opens an application and sends no site data on behalf of the user.
+  const addressCheck = op?.id === 'evc' && key === 'evc-lookup' && r.locality?.excluded &&
+    r.state === 'DE-BB' && r.locality.current;
+  if (!key || (r.outOfArea && !addressCheck) || r.levelConflict || key === op.portal || !currentLink(grid, key, r.day))
     return null;
   if (grid.prechecks?.some((x) => x.operator === op.id && x.link === key)) return null;
   const entry = grid.access?.find((x) => x.operator === op.id && x.link === key);
@@ -575,6 +581,8 @@ function localProcedures(grid, r) {
 }
 export function assessmentHTML(grid, r) {
   const localMessage = r.locality && r.message.includes(r.locality.task);
+  const districtSources = r.locality ? [r.locality.source] : [];
+  if (r.operator?.id === 'evc' && r.locality?.excluded) districtSources.push('evc-city');
   const event = marketPrompt(grid, r.req, r.day);
   const remaining = r.tasks.filter(
     (t) =>
@@ -591,7 +599,7 @@ export function assessmentHTML(grid, r) {
  <p class="subline">${h(PROJECT_TYPES[r.req.project])} · ${h(projectLabel(r.req))} · ${h(LEVELS[r.req.level] || 'Netzebene offen')}</p>
  ${operatorHead(grid, r)}
  <p class="notice${r.routeGate || (r.transfer && !r.transfer.canAddress) || (r.locality && !r.locality.canAddress) || r.outOfArea || r.levelConflict || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
- ${localMessage ? sources(grid, [r.locality.source]) : r.locality ? '<section class="district-check"><h3>Gebietshinweis</h3><p>' + h(r.locality.task) + '</p>' + sources(grid, [r.locality.source]) + '</section>' : ''}
+ ${localMessage ? sources(grid, districtSources) : r.locality ? '<section class="district-check"><h3>Gebietshinweis</h3><p>' + h(r.locality.task) + '</p>' + sources(grid, districtSources) + '</section>' : ''}
  ${areaNoticeHTML(r.areaNotice, r.areaNotice ? sources(grid, r.areaNotice.sources) : '')}
  ${r.checklist ? sources(grid, r.checklist.sources) : ''}
  ${injectionHTML(r.injection, r.injection ? sources(grid, r.injection.sources) : '')}

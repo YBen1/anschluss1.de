@@ -1,3 +1,4 @@
+import { storageStep } from './mitnetz.js';
 import { mainzStep } from './mainz.js';
 import { stageAvailability, filingConditions, selectStages } from './filing-stages.js';
 import { filingCheck } from './filing.js';
@@ -828,6 +829,7 @@ function projectProcedure(p, r, lead, allowStages, fit) {
   }
   if (p.house) p = houseDocuments(p, r);
   if(p.operators?.includes('stg')) p=stuttgartDocuments(p,r);
+  if (p.storageGuide) p = storageStep(p, r, allowStages);
   if (p.readiness) p = selectStages(p, r, allowStages);
   if (p.id === 'beu-pv-lv') p = bernauPV(p, r, lead);
   if (p.id === 'edis-lv-draw') {
@@ -878,6 +880,7 @@ function projectProcedure(p, r, lead, allowStages, fit) {
     // Keep applicationLinks, the text export and the visible suggestions in sync.
     const formGuide = p.formGuide.filter(
       (item) =>
+        (!item.levels || item.levels.includes(r.level)) &&
         (!item.projects || item.projects.includes(r.project)) &&
         (!item.directions || item.directions.includes(r.direction)),
     );
@@ -1049,7 +1052,11 @@ function localEvidence(operator, r, grid, day) {
   const current = evidenceAt([groups.source], grid, day).current &&
     (!groups.through || (validDay(groups.through) && day <= groups.through));
   const alternative = excluded && current ? districtTarget(operator, grid, r.level, day) : null;
-  const task = excluded
+  const task = operator.id === 'evc' && (!known || excluded)
+    ? excluded
+      ? 'Dieser Ortsteil steht außerhalb der Stromliste der EVC. Adresse für Strom prüfen. MITNETZ STROM kommt als weiterer Betreiber infrage.'
+      : 'Für Cottbus den Stadtteil auswählen und die Adresse in der Sparte Strom prüfen. Gas und Fernwärme haben andere Netzgrenzen.'
+    : excluded
     ? alternative
       ? name + ' · Die Ortsteiltabelle nennt ' + alternative.name +
         ' als Netzbetreiber. Grundversorger und Netzbetreiber können abweichen. Anschlussort und Netzebene dort bestätigen.'
@@ -1436,7 +1443,7 @@ export function evaluate(grid, input, now = new Date(), context) {
     applyLocationCheck(result, context?.state ?? null);
   // The regional service provider varies with the address. Keep the area
   // lookup available, but never direct a partial area to the filing portal.
-  if ((operator?.id === 'rng' || operator?.localities?.outsideOperator) &&
+  if ((operator?.id === 'rng' || operator?.id === 'evc' || operator?.localities?.outsideOperator) &&
       !result.outOfArea && !result.levelConflict && !locality?.canAddress) {
     for (const route of result.applicable) {
       route.withinWindow = false;

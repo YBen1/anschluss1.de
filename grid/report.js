@@ -21,6 +21,7 @@ import {
   billText,
   CONTEXT,
   operatorPortal,
+  operatorMap,
   applicationLinks,
   preparationPortal,
   lowVoltageHTML,
@@ -112,7 +113,7 @@ function proceedings(item, grid, see) {
       const refs = override
         ? p.sources.filter((k) => k === override || !Object.values(p.operatorSources).includes(k))
         : p.sources;
-      const explanation = unique([...q.reasons, ...q.missing, ...filingSteps(q), ...reservationNotes(q), ...(houseRoute(r)?.id === p.id ? p.documents : [])]);
+      const explanation = unique([...q.reasons, ...q.missing, ...filingSteps(q), ...reservationNotes(q), ...(q.fit === 'possible' && q.phase === 'guide' && q.proof.current && !q.blocked ? p.storageHints || [] : []), ...(houseRoute(r)?.id === p.id ? p.documents : [])]);
       const registration = preparationPortal(grid, q);
       return `<article class="process"><h3>${h(p.title)}${see([...refs, ...applicationLinks(grid, q)])}</h3>
   <p class="meta">${h(METHODS[p.method])} · ${h(applicationLabel(q))} · ${q.fit === 'possible' ? 'Profil passt zur Eingabe' : 'Zuordnung klären'}${!q.proof.current ? ' · Quelle erneut prüfen' : ''}</p>
@@ -212,6 +213,11 @@ function sitePage(entry, index, grid, see, origin, marked) {
       : null,
     req.redundancy === 'n1' ? 'Redundanz N−1 gewünscht' : null,
   ]);
+  const district = r.locality ? [r.locality.source] : [];
+  if (r.operator?.id === 'evc' && r.locality) {
+    if (r.locality.excluded) district.push('evc-city');
+    if (operatorMap(grid, r) === 'evc-lookup') district.push('evc-lookup');
+  }
   const groups = tasksFor(r);
   const scoped = conflict
     ? []
@@ -234,7 +240,7 @@ function sitePage(entry, index, grid, see, origin, marked) {
  ${notes.length ? '<p>' + h(notes.join(' · ')) + '</p>' : ''}
  <p><b>${h(r.operator?.legal || 'Betreiber offen')}</b>${r.operator ? ' · ' + h(operatorLabel(req)) + ' · ' + h(r.operator.mastr) + see([r.operator.registry, operatorPortal(grid, r)].filter(Boolean)) : ''}</p>
  <p class="notice${conflict || r.routeGate || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
- ${r.locality && r.message.includes(r.locality.task) ? see([r.locality.source]) : r.locality ? '<p><b>Gebietshinweis</b> · ' + h(r.locality.task) + see([r.locality.source]) + '</p>' : ''}
+ ${r.locality && r.message.includes(r.locality.task) ? see(district) : r.locality ? '<p><b>Gebietshinweis</b> · ' + h(r.locality.task) + see(district) + '</p>' : ''}
  ${areaNoticeHTML(r.areaNotice, r.areaNotice ? see(r.areaNotice.sources) : '')}
  ${r.checklist ? see(r.checklist.sources) : ''}
  ${injectionHTML(r.injection, r.injection ? see(r.injection.sources) : '')}

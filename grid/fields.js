@@ -138,7 +138,7 @@ export function projectControls(root) {
       for (const [list, title] of [
         ['included', 'Im Gebietshinweis'],
         ['partial', 'Nur teilweise im Netzgebiet'],
-        ['excluded', 'Ausdrücklich ausgenommen'],
+        ['excluded', active === 'evc' ? 'Nicht im Stromverzeichnis' : 'Ausdrücklich ausgenommen'],
       ]) {
         const rows = Object.entries(groups?.[list] ?? {});
         if (!rows.length) continue;
@@ -230,7 +230,9 @@ export function projectControls(root) {
     switcher.textContent = next ? next.name + ' als Kandidaten auswählen →' : '';
     el('locality-help').textContent = !groups
       ? ''
-      : outside
+      : op.id === 'evc' && outside
+        ? 'Der Ortsteil fehlt im Stromverzeichnis der EVC. Adresse für Strom prüfen. Auch MITNETZ STROM kommt infrage.'
+        : outside
         ? next
           ? 'Laut Ortsteiltabelle betreibt ' + next.name + ' das örtliche Stromnetz. Netzpunkt und Ebene bestätigen. Lieferant und Netzbetreiber können abweichen.'
           : 'Vom Betreiber ausdrücklich ausgenommen. Anderen Netzbetreiber ermitteln.'
@@ -238,6 +240,8 @@ export function projectControls(root) {
           ? 'Nur Teile des Ortsteils gehören zum Netzgebiet. Zuständigkeit an der genauen Adresse prüfen.'
           : slug
             ? 'Ortsteil im Gebietshinweis. Zuständigkeit am Netzpunkt bestätigen lassen.'
+            : op.id === 'evc'
+              ? 'Die EVC nennt sieben Stadtteile für Strom. Wählen Sie den Standort oder prüfen Sie die Adresse.'
             : groups.scope === 'city'
               ? 'Gesamtes Stadtgebiet laut Betreiberhinweis. Bitte Lage am Netzpunkt bestätigen.'
               : 'Der Stadtname allein reicht hier für die Zuordnung nicht aus.';
