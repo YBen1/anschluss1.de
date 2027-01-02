@@ -10,6 +10,7 @@ import { networkSummary } from './expansion-summary.js';
 import { mapYearsHTML } from './map-years.js';
 import { timingHTML } from './durations.js';
 import { marketPrompt } from './markets.js';
+import { areaNoticeHTML } from './area-notice.js';
 import { injectionHTML } from './injection.js';
 import { feedHTML } from './feed-view.js';
 import { publicationNote } from './publications.js';
@@ -579,6 +580,7 @@ export function assessmentHTML(grid, r) {
       t !== r.charging?.task &&
       t !== r.checklist?.task &&
       t !== r.injection?.task &&
+      t !== r.areaNotice?.task &&
       t !== r.feedCheck?.task,
   );
   return `<div class="reading">
@@ -586,6 +588,7 @@ export function assessmentHTML(grid, r) {
  ${operatorHead(grid, r)}
  <p class="notice${r.routeGate || (r.transfer && !r.transfer.canAddress) || (r.locality && !r.locality.canAddress) || r.outOfArea || r.levelConflict || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
  ${localMessage ? sources(grid, [r.locality.source]) : r.locality ? '<section class="district-check"><h3>Gebietshinweis</h3><p>' + h(r.locality.task) + '</p>' + sources(grid, [r.locality.source]) + '</section>' : ''}
+ ${areaNoticeHTML(r.areaNotice, r.areaNotice ? sources(grid, r.areaNotice.sources) : '')}
  ${r.checklist ? sources(grid, r.checklist.sources) : ''}
  ${injectionHTML(r.injection, r.injection ? sources(grid, r.injection.sources) : '')}
  ${feedHTML(r.feedCheck, r.feedCheck ? sources(grid, r.feedCheck.sources) : '')}

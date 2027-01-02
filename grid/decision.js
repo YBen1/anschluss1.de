@@ -9,6 +9,7 @@ import { studyQuote } from './study-price.js';
 import { timePlan } from './durations.js';
 import { mapYearsFor } from './map-years.js';
 import { checklistFor } from './checklist.js';
+import { areaNotice } from './area-notice.js';
 import { injectionFor } from './injection.js';
 import { assessFeed } from './feedlimit.js';
 import { routingFor } from './transfer.js';
@@ -1368,18 +1369,19 @@ export function evaluate(grid, input, now = new Date(), context) {
   result.mapYears = mapYearsFor(grid, result, (ids) => evidenceAt(ids, grid, day));
   result.injection = injectionFor(result, (ids) => evidenceAt(ids, grid, day));
   result.checklist = checklistFor(result, (ids) => evidenceAt(ids, grid, day));
-  const warnings = [result.injection, result.checklist].filter(Boolean);
+  result.areaNotice = areaNotice(result, (ids) => evidenceAt(ids, grid, day));
+  const warnings = [result.areaNotice, result.injection, result.checklist].filter(Boolean);
   result.routeGate = warnings.find((x) => x.blocked) ?? null;
   result.tasks.unshift(...warnings.map((x) => x.task));
   if (result.routeGate) {
     // Do not open the portal for just the draw half of a joint request.
     const hint = result.routeGate;
-    result.message = hint.title + '. ' + hint.task;
+    result.message = hint.title + '. ' + (hint.explanation ? hint.explanation + ' ' : '') + hint.task;
     for (const route of result.applicable) {
       route.fit = 'clarify';
       route.withinWindow = false;
       route.blocked = true;
-      route.routeGate = hint === result.injection ? 'Netzpunkt klären' : 'Antragsweg klären';
+      route.routeGate = hint === result.areaNotice ? 'Einzelfall prüfen' : hint === result.injection ? 'Netzpunkt klären' : 'Antragsweg klären';
       route.missing.unshift(hint.title + '.');
     }
     if (result.checklist) {

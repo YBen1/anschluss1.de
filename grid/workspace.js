@@ -33,7 +33,7 @@ function synopsis(r, grid) {
   const { entry: profile, title, ambiguous, parallel } = procedureLead(r),
     date = r.upcoming[0]?.event;
   const profileStatus =
-    r.holds.length && !r.held
+    r.areaNotice?.blocked ? 'Einzelfall prüfen' : r.holds.length && !r.held
       ? 'Reservierungsstopp prüfen'
       : parallel
         ? 'Bezug und Einspeisung getrennt'
@@ -56,7 +56,7 @@ function synopsis(r, grid) {
  ${quote.lowVoltage ? '<div class="summary-item"><span>Baukostenzuschuss</span><strong>Rechenbeispiel in den Details</strong></div>' : ''}
  ${quote.study ? `<div class="summary-item"><span>BKZ-Beispiel · ${quote.study.year}</span><strong>${h(euro(quote.study.amount))}</strong><small>Steuerbasis offen · nur Baukostenzuschuss</small></div>` : ''}
  ${quote.net != null ? `<div class="summary-item"><span>BKZ-Beispiel</span><strong>${h(euro(quote.net))}</strong><small>${quote.status === 'provisional' ? 'Vorläufig · ' : ''}netto · nur Baukostenzuschuss</small></div>` : ''}
- ${o ? '<p class="' + (r.outOfArea || r.levelConflict || (r.locality && !r.locality.canAddress) ? 'notice warn' : 'hint') + '">' + h(r.message) + '</p>' : ''}
+ ${o ? '<p class="' + (r.outOfArea || r.levelConflict || r.areaNotice?.blocked || (r.locality && !r.locality.canAddress) ? 'notice warn' : 'hint') + '">' + h(r.areaNotice?.blocked && r.message.startsWith(title + '. ') ? r.message.slice(title.length+2) : r.message) + '</p>' : ''}
  ${r.prechecks?.length ? '<div class="summary-item"><span>Vorabfrage</span><strong>' + h(routeSummary(r)) + '</strong></div>' : ''}
  <div class="summary-links"><button class="text-button" data-review-details>Verfahren, Kosten &amp; Regeln →</button></div>
  </section>`;
@@ -93,6 +93,7 @@ function checklistHTML(r, marked, grid) {
   <p>${h(projectLabel(r.req))}</p><p class="hint">${h(r.project.attention)}</p>
  <button class="text-button" data-review-details>Prüfgrundlagen öffnen →</button>
  ${documents?.start(grid, r) || ''}
+ ${documents?.terms?.start(grid,r) || ''}
  <div class="row-title"><h3>Unterlagen &amp; Aufgaben</h3><span class="task-count" role="status">${count} / ${total}</span></div>
  <progress id="done-count" value="${count}" max="${total}" aria-label="Erledigte Prüfschritte"></progress>
  ${html}${sources(grid, projectSources(grid, r))}
@@ -398,6 +399,7 @@ export function setupNetData({
       review();
     }
     if (e.target.closest('[data-open-papers]')) forms('technical');
+    if (e.target.closest('[data-open-terms]')) forms('terms');
     if (e.target.closest('[data-main-papers]')) forms('forecast');
     if (e.target.closest('[data-open-scores]')) forms('evidence');
     if (e.target.closest('[data-battery-portal]')) forms('battery');

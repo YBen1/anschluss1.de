@@ -7,6 +7,7 @@ import { studyHTML } from './study-price.js';
 import { networkSummary } from './expansion-summary.js';
 import { mapYearsHTML } from './map-years.js';
 import { timingHTML } from './durations.js';
+import { areaNoticeHTML } from './area-notice.js';
 import { injectionHTML } from './injection.js';
 import { feedHTML } from './feed-view.js';
 import { lawNotice } from './statutes.js';
@@ -231,6 +232,7 @@ function sitePage(entry, index, grid, see, origin, marked) {
  <p><b>${h(r.operator?.legal || 'Betreiber offen')}</b>${r.operator ? ' · ' + h(operatorLabel(req)) + ' · ' + h(r.operator.mastr) + see([r.operator.registry, operatorPortal(grid, r)].filter(Boolean)) : ''}</p>
  <p class="notice${conflict || r.routeGate || r.holds.length || r.zeroRound.length || r.pending?.length ? ' warn' : ''}">${h(r.message)}</p>
  ${r.locality && r.message.includes(r.locality.task) ? see([r.locality.source]) : r.locality ? '<p><b>Gebietshinweis</b> · ' + h(r.locality.task) + see([r.locality.source]) + '</p>' : ''}
+ ${areaNoticeHTML(r.areaNotice, r.areaNotice ? see(r.areaNotice.sources) : '')}
  ${r.checklist ? see(r.checklist.sources) : ''}
  ${injectionHTML(r.injection, r.injection ? see(r.injection.sources) : '')}
  ${feedHTML(r.feedCheck, r.feedCheck ? see(r.feedCheck.sources) : '')}

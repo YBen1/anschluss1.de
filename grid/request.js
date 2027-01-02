@@ -67,6 +67,8 @@ export function tasksFor(r) {
       ],
     },
   ];
+  if (r.areaNotice?.documents.length)
+    sections.push({title: 'Prüfung der Bezugslage', items: r.areaNotice.documents, source: r.areaNotice.sources[1]});
   if (r.feedCheck?.history)
     sections.push({
       title: 'Wirkleistung am Netzpunkt · § 8 EEG',
@@ -217,6 +219,7 @@ export function requestDraft(r, site, grid) {
     'Vorgesehene Netzebene: ' + (LEVELS[req.level] || '[bitte geeignete Ebene vorschlagen]'),
   ];
   if (r.mapYears) lines.push(r.mapYears.question);
+  if (r.areaNotice) lines.push(r.areaNotice.question);
   if (r.injection) lines.push(r.injection.question);
   if (r.checklist) lines.push(r.checklist.question);
   if (r.referral && r.referral.state !== 'below' && !r.outOfArea && !r.levelConflict)

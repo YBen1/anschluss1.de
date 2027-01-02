@@ -25,7 +25,7 @@ export function comparisonFacts(r) {
         : zero
           ? 'Keine reguläre Zuteilung'
           : r.routeGate
-            ? r.checklist
+            ? r.areaNotice?.blocked ? r.areaNotice.title : r.checklist
               ? 'Antragsweg klären'
               : 'Netzpunkt klären'
             : !q
@@ -70,6 +70,7 @@ export function comparisonFacts(r) {
     title,
     source:
       r.routeGate?.sources[0] ??
+      r.areaNotice?.sources[0] ??
       r.injection?.sources[0] ??
       (ambiguous ? null : (q?.profile.operatorSources?.[r.operator?.id] ?? q?.profile.sources[0])),
     date: next ? eventTime(next.event) : 'Offen',
