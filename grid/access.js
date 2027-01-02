@@ -48,7 +48,8 @@ export function accessRows(grid, day = planningDay(), filter = {}) {
       );
     const conflict =
       entry.grade === 'conflict' || checks.some((c) => c.kind === 'map' && c.access === 'unknown');
-    const needsReview = stale || conflict;
+    const interrupted = checks.some((c) => c.serviceStatus === 'interrupted');
+    const needsReview = stale || conflict || interrupted;
     if (filter.type === 'review' ? !needsReview : filter.type && filter.type !== entry.kind) continue;
     const calendar = entry.years.length
       ? entry.years.join(entry.window === 'range' ? ' bis ' : ' oder ')
@@ -56,15 +57,17 @@ export function accessRows(grid, day = planningDay(), filter = {}) {
     const isArchive = entry.sourceStamp && validDay(day) && entry.sourceStamp.slice(0, 4) < day.slice(0, 4);
     const tag = stale
       ? 'Erneut prüfen'
-      : conflict
-        ? 'Zugang offen'
-        : entry.grade === 'unverified'
-          ? 'Inhalt offen'
-          : entry.grade === 'listed'
-            ? 'Verzeichnis'
-            : isArchive
-              ? 'Archiv'
-              : 'Betreiberhinweis';
+      : interrupted
+        ? 'Dienst zuletzt unterbrochen'
+        : conflict
+          ? 'Zugang offen'
+          : entry.grade === 'unverified'
+            ? 'Inhalt offen'
+            : entry.grade === 'listed'
+              ? 'Verzeichnis'
+              : isArchive
+                ? 'Archiv'
+                : 'Betreiberhinweis';
     const period = calendar
       ? 'Zieljahre ' + calendar
       : entry.sourceStamp
@@ -92,7 +95,13 @@ function details(grid, row) {
   const { entry: e, op, checks, tag, needsReview, period } = row;
   const subtitle = e.directions.map((k) => dirLabels[k]).join(' und ') || 'Richtung offen';
   const levels = e.levels.map((k) => LEVELS[k]).join(' · ') || 'Ebene offen';
-  const links = [...new Set([e.link, ...e.sources, ...checks.flatMap((t) => [...t.sources, t.link])])];
+  const links = [
+    ...new Set([
+      e.link,
+      ...e.sources,
+      ...checks.flatMap((t) => (t.serviceStatus === 'interrupted' ? t.sources : [...t.sources, t.link])),
+    ]),
+  ];
   const caps = checks.filter((t) => ['day', 'quick'].includes(t.kind));
   const output = caps
     .map(

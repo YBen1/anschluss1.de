@@ -1,4 +1,4 @@
-import { convert, powerAt, LEVELS } from './power.js';
+import { convert, powerAt, LEVELS, validDay } from './power.js';
 import { number, directionsOf, explicitOperator } from './project.js';
 const label = {
   quick: 'Schnellprüfung',
@@ -35,9 +35,14 @@ function routeFor(route, req, proof) {
   const increase = req.change === 'increase';
   const uncertainBasis = increase && route.increase === 'clarify';
   const hasRange = route.kind === 'day' || route.kind === 'quick';
+  // An operator may ask for the generating plant rating instead of
+  // the export limit at the grid connection. Never substitute one for the other.
+  const plant = route.basis === 'plant';
   const power =
     hasRange && !uncertainBasis
-      ? powerAt(req, 'kW', route.increase === 'total' ? 'total' : 'additional', route.direction)
+      ? plant
+        ? convert(req.ratedPower, req.ratedUnit, 'kW')
+        : powerAt(req, 'kW', route.increase === 'total' ? 'total' : 'additional', route.direction)
       : null;
   const low = kw(route.low),
     high = kw(route.high),
@@ -48,6 +53,8 @@ function routeFor(route, req, proof) {
   if (req.level === 'auto') doubts.push('Die Spannungsebene fehlt.');
   if (['mixed', 'storage'].includes(req.project))
     doubts.push('Die Behandlung des Speichers und beider Richtungen separat bestätigen lassen.');
+  if (plant && req.combined !== 'no')
+    doubts.push('Gemeinsamen Netzpunkt mit einem Speicher vor der Auskunft klären.');
   const quick = route.kind === 'quick';
   const rated = quick ? convert(req.ratedPower, req.ratedUnit, 'kW') : null;
   if (quick && rated === null)
@@ -64,11 +71,17 @@ function routeFor(route, req, proof) {
       status = 'Anlage außerhalb des Abfragebereichs';
     } else if (power === null) {
       fit = 'input';
-      status = uncertainBasis ? 'Bezugsgröße offen' : 'Wirkleistung offen';
+      status = uncertainBasis
+        ? 'Bezugsgröße offen'
+        : plant
+          ? 'Anlagenleistung offen'
+          : 'Wirkleistung offen';
       doubts.push(
         uncertainBasis
           ? 'Bei Erhöhung ist offen, ob Zuwachs oder Gesamtleistung einzutragen ist.'
-          : 'Für diese Grenze wird die Wirkleistung in kW oder MW benötigt.',
+          : plant
+            ? 'Die Leistung der Erzeugungsanlage in kW oder MW ergänzen. Die Netzeinspeisung ist dafür kein Ersatz.'
+            : 'Für diese Grenze wird die Wirkleistung in kW oder MW benötigt.',
       );
     } else if (
       (low !== null && power < low) ||
@@ -93,11 +106,17 @@ function routeFor(route, req, proof) {
     }
   }
   if (route.kind === 'map' && route.access === 'unknown') status = 'Kartenzugang offen';
+  const interrupted = route.serviceStatus === 'interrupted';
+  if (interrupted && fit === 'range') {
+    fit = 'interrupted';
+    status = 'Dienst zuletzt unterbrochen';
+  }
   if (!proof.current) status = 'Quelle erneut prüfen';
   const reason =
     power === null
       ? null
-      : (increase ? (route.increase === 'total' ? 'Gesamtbedarf ' : 'Zuwachs ') : '') +
+      : (plant ? 'Anlagenleistung ' : '') +
+        (increase ? (route.increase === 'total' ? 'Gesamtbedarf ' : 'Zuwachs ') : '') +
         number(power) +
         ' kW';
   return {
@@ -105,7 +124,8 @@ function routeFor(route, req, proof) {
     direction,
     reason,
     kind: label[route.kind],
-    access: fit === 'outside' || !proof.current ? '' : workflow[route.access],
+    interrupted,
+    access: fit === 'outside' || interrupted || !proof.current ? '' : workflow[route.access],
     range: precheckRange(route),
     fit,
     status,
@@ -113,14 +133,34 @@ function routeFor(route, req, proof) {
     detail: doubts.join(' '),
     next: !proof.current
       ? 'Quelle und Leistungsgrenzen vor Verwendung erneut prüfen.'
-      : ['boundary', 'outside'].includes(fit)
-        ? (fit === 'outside' ? (low !== null && power < low ? route.below : route.above) : null) ||
-          route.fallback
-        : route.effect,
+      : interrupted
+        ? route.fallback
+        : ['boundary', 'outside'].includes(fit)
+          ? (fit === 'outside' ? (low !== null && power < low ? route.below : route.above) : null) ||
+            route.fallback
+          : route.effect,
     pointCapacity: null,
   };
 }
-export function lookupRoutes(grid, req, proofFor, procedures = []) {
+// The link itself never proves the advertised service limits. Its last
+// observed status can expire sooner than the operator's procedure page.
+function routeProof(route, grid, proofFor, day) {
+  const proof = proofFor(route.sources);
+  if (!route.serviceStatus) return proof;
+  const s = grid.sources?.[route.link];
+  if (
+    !validDay(day) ||
+    !s ||
+    s.policy !== 'external' ||
+    !validDay(s.checked) ||
+    s.checked > day ||
+    !validDay(s.reviewOn)
+  )
+    return { ...proof, current: false, absent: [...proof.absent, route.link] };
+  if (s.reviewOn <= day) return { ...proof, current: false, due: [...proof.due, route.link] };
+  return proof;
+}
+export function lookupRoutes(grid, req, proofFor, procedures = [], day = null) {
   if (!explicitOperator(req)) return [];
   const dirs = directionsOf(req);
   return (grid.prechecks ?? [])
@@ -140,7 +180,7 @@ export function lookupRoutes(grid, req, proofFor, procedures = []) {
         dirs.includes(r.direction) &&
         (req.level === 'auto' || r.levels.includes(req.level)),
     )
-    .map((route) => routeFor(route, req, proofFor(route.sources)))
+    .map((route) => routeFor(route, req, routeProof(route, grid, proofFor, day)))
     .sort((a, b) => dirs.indexOf(a.route.direction) - dirs.indexOf(b.route.direction));
 }
 export function routeSummary(result) {
@@ -153,6 +193,7 @@ export function routeSummary(result) {
   if (a.every((t) => t.fit === 'outside')) return 'Vorabfrage außerhalb des Bereichs';
   if (a.some((t) => t.fit === 'outside') && !a.some((t) => t.route.newGenerationOnly))
     return 'Vorabfrage nur teilweise im Bereich';
+  if (a.some((t) => t.interrupted)) return 'Vorabfrage · Zugang prüfen';
   if (a.some((t) => t.route.edges === 'unknown')) return 'Tagesauskunft · Abfragebereich offen';
   if (a.some((t) => t.route.kind === 'quick'))
     return a.every((t) => t.fit === 'range')

@@ -531,7 +531,7 @@ export function precheckHTML(grid, r) {
    .map((x) => {
      const v = x.route,
        manual =
-         !x.proof.current ||
+         !x.proof.current || x.interrupted ||
          (v.kind === 'map' && v.access === 'unknown') ||
          ['outside', 'boundary'].includes(x.fit),
        target = grid.sources[manual ? v.sources[0] : v.link];

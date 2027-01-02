@@ -1,4 +1,4 @@
-import { PROJECT_TYPES, DIRECTIONS, UNITS, normalizeProject, districtTarget } from './project.js';
+import { PROJECT_TYPES, DIRECTIONS, UNITS, normalizeProject, districtTarget, saxonInverter } from './project.js';
 import { LEVELS, BILLING, planningDay, pairedUnit } from './power.js';
 import { escapeHTML as h } from './markup.js';
 
@@ -267,10 +267,17 @@ export function projectControls(root) {
       const title = op?.id === 'ewm' ? v : BILLING[k];
       if (option.textContent !== title) option.textContent = title;
     }
-    visible(
-      'generatorKW',
-      op?.id === 'eg' && dir !== 'draw' && ['solar', 'wind', 'storage', 'generation'].includes(p),
-    );
+    const saxon = saxonInverter(op?.id, p, el('level').value);
+    const inverter = saxon || (op?.id === 'eg' && dir !== 'draw' && ['solar','wind','storage','generation'].includes(p));
+    visible('generatorKW', inverter);
+    if (inverter) {
+      root.querySelector('label[for="generatorKW"]').textContent = saxon
+        ? 'Wechselrichterleistung des Speichers in kW'
+        : 'Neue Generator- oder Wechselrichterleistung in kW';
+      el('generator-help').textContent = saxon
+        ? 'Für die Wahl der Unterlagen ist die Wechselrichterleistung maßgeblich. Den Bezug oder die Einspeisung am Netzpunkt dafür nicht übernehmen.'
+        : 'Für die Reservierung bei energis zählt die Wirkleistung des neu angeschlossenen Geräts. Geplante Einspeisung und gesamte Anlagenleistung getrennt angeben.';
+    }
     visible('priorRequestMW', op?.id === 'mzn' && dir !== 'feed' &&
       ['mv','hv'].includes(el('level').value) &&
       ['storage','datacenter','industry','commercial','charging','heat','electrolyser'].includes(p));

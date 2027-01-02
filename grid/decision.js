@@ -1233,7 +1233,7 @@ export function evaluate(grid, input, now = new Date(), context) {
   const capacity = capacityFor(grid, req, procedures, day);
   const rules = rulesFor(grid, req, day);
   const prechecks = operator
-    ? lookupRoutes(grid, req, (keys) => evidenceAt(keys, grid, day), applicable)
+    ? lookupRoutes(grid, req, (keys) => evidenceAt(keys, grid, day), applicable, day)
     : [];
   const indicators = operator
     ? (grid.indicators ?? []).filter(
@@ -1456,7 +1456,7 @@ export function evaluate(grid, input, now = new Date(), context) {
   result.mapYears = mapYearsFor(grid, result, (ids) => evidenceAt(ids, grid, day));
   result.injection = injectionFor(result, (ids) => evidenceAt(ids, grid, day));
   result.checklist = checklistFor(result, (ids) => evidenceAt(ids, grid, day));
-  result.areaNotice = areaNotice(result, (ids) => evidenceAt(ids, grid, day));
+  result.areaNotice = areaNotice(result, (ids) => evidenceAt(ids, grid, day),grid.sources);
   const warnings = [result.areaNotice, result.injection, result.checklist].filter(Boolean);
   result.routeGate = warnings.find((x) => x.blocked) ?? null;
   result.tasks.unshift(...warnings.map((x) => x.task));

@@ -132,6 +132,21 @@ function feedFacts(raw, project, direction, now) {
   };
 }
 
+export function saxonInverter(operator, project, level) {
+  return (
+    project === 'storage' &&
+    ((operator === 'sdd' && level === 'mv') || (operator === 'sos' && ['mv', 'hv'].includes(level)))
+  );
+}
+
+// The operator publishes separate criteria for registration and for
+// reserving injection. The nameplate and the grid limit are independent.
+export function saxonFormRoute(q) {
+  if (!saxonInverter(q.operator, q.project, q.level)) return null;
+  if (!Number.isFinite(q.generatorKW) || q.generatorKW <= 0) return 'missing';
+  return q.generatorKW > 135 ? 'large' : 'clarify';
+}
+
 export function normalizeProject(raw, now = new Date()) {
   if (!raw || typeof raw !== 'object') throw Error('Projektangaben fehlen.');
   const legacy = raw.power === undefined && raw.unit === undefined;
@@ -222,9 +237,10 @@ export function normalizeProject(raw, now = new Date()) {
       ? measurement(raw.maxActiveKW, 'kW', 'Maximale Wirkleistung der Erzeugungsanlage', true)
       : null;
   const generatorKW =
-    operator === 'eg' &&
-    direction !== 'draw' &&
-    ['solar', 'wind', 'storage', 'generation'].includes(project)
+    (operator === 'eg' &&
+      direction !== 'draw' &&
+      ['solar', 'wind', 'storage', 'generation'].includes(project)) ||
+    saxonInverter(operator, project, level)
       ? measurement(raw.generatorKW, 'kW', 'Wirkleistung des neuen Generators oder Wechselrichters', true)
       : null;
   const agreedSinceMW = agreedSinceStart(raw, operator, change, direction, existing, existingUnit);
@@ -369,14 +385,32 @@ export function openInputs(req) {
 
 // The applicant may switch after reviewing a source. The hit itself does
 // not confirm a connection point or the supplying company's identity.
-export function districtTarget(op,grid,level,day){
-  const area=op?.localities, source=grid?.sources?.[area?.source];
-  if(!area?.outsideOperator||!validDay(area.through)||!validDay(day)||day>area.through||
-     !source||source.policy!=='manual'||!validDay(source.checked)||source.checked>day||
-     !validDay(source.reviewOn)||day>=source.reviewOn||!op.sources.includes(area.source)||
-     !['auto','mv','lv'].includes(level))return null;
-  const target=grid.operators.find(row=>row.id===area.outsideOperator);
-  if(!target||target.id===op.id||target.role!=='vnb'||!target.states.some(s=>op.states.includes(s))||
-    (level!=='auto'&&(!target.levels.includes(level)||!op.levels.includes(level))))return null;
-  return {id:target.id,name:target.name,source:area.source,through:area.through};
+export function districtTarget(op, grid, level, day) {
+  const area = op?.localities,
+    source = grid?.sources?.[area?.source];
+  if (
+    !area?.outsideOperator ||
+    !validDay(area.through) ||
+    !validDay(day) ||
+    day > area.through ||
+    !source ||
+    source.policy !== 'manual' ||
+    !validDay(source.checked) ||
+    source.checked > day ||
+    !validDay(source.reviewOn) ||
+    day >= source.reviewOn ||
+    !op.sources.includes(area.source) ||
+    !['auto', 'mv', 'lv'].includes(level)
+  )
+    return null;
+  const target = grid.operators.find((row) => row.id === area.outsideOperator);
+  if (
+    !target ||
+    target.id === op.id ||
+    target.role !== 'vnb' ||
+    !target.states.some((s) => op.states.includes(s)) ||
+    (level !== 'auto' && (!target.levels.includes(level) || !op.levels.includes(level)))
+  )
+    return null;
+  return { id: target.id, name: target.name, source: area.source, through: area.through };
 }

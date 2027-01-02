@@ -335,7 +335,7 @@ export function fitsView(row, filter) {
         (result.req.direction !== 'both' || new Set(a.map((x) => x.route.direction)).size === 2)
       );
     case 'clarify':
-      return a.some((x) => !x.proof.current || ['boundary', 'input', 'scope'].includes(x.fit));
+      return a.some((x) => !x.proof.current || ['boundary', 'input', 'scope','interrupted'].includes(x.fit));
     default:
       return true;
   }

@@ -1,7 +1,7 @@
 // A regional constraint on new allocations says nothing quantitative about
 // the chosen point. The upstream boundary and the project's feed leg can differ.
 import { powerAt, validDay } from './power.js';
-import { number, formatDay } from './project.js';
+import { number, formatDay, saxonFormRoute } from './project.js';
 import { escapeHTML as h } from './markup.js';
 
 const labels = {
@@ -10,12 +10,78 @@ const labels = {
   substation: 'Schaltgerüst am Umspannwerk',
 };
 
-export function areaNotice(r, check) {
+// SachsenNetze publishes a regional warning, not a balance per connection point.
+// Even a recently checked link does not establish a new edition of the map.
+function saxonNotice(r, check, catalog) {
+  const service = saxonFormRoute(r.req);
+  const sources = ['sax-plan', 'sax-map', ...(service ? ['sax-storage'] : [])],
+    proof = check(sources);
+  const draw = r.req.direction !== 'feed',
+    feed = r.req.direction !== 'draw';
+  const axis = draw && feed ? 'Bezug und Einspeisung' : draw ? 'Bezug' : 'Einspeisung';
+  const details = [];
+  if (proof.current) {
+    if (service) {
+      const paths = {
+        missing:
+          'Wechselrichterleistung in kW ergänzen. Erst danach lassen sich die Speicherformulare eingrenzen.',
+        clarify:
+          'Bis einschließlich 135 kW Wechselrichterleistung beschreibt der Betreiber einen eigenen Anmeldeweg. Bei Mittel- oder Hochspannung den passenden Vordruck vorab bestätigen lassen.',
+        large:
+          'Über 135 kW Wechselrichterleistung verweist die Speicherseite auf E-Formulare. Bei Hochspannung die Abweichung zur Mittelspannung mit dem Betreiber klären.',
+      };
+      details.push(paths[service]);
+    }
+    if (draw)
+      details.push(
+        'Rot · Für markierte Engpassgebiete beschreibt der Betreiber außerhalb der NAV bis zum Ausbau nur eine volldynamisch flexible Entnahme. Mindestbedarf, Regelung und Einschränkungen schriftlich klären.',
+      );
+    if (feed)
+      details.push(
+        'Orange · Die Einspeisung kann eingeschränkt sein. Feste und zeitweise nutzbare Leistung sowie einen alternativen Verknüpfungspunkt anfragen.',
+      );
+    details.push(
+      'Weiße Aussparungen innerhalb der Umrisse können zu nachgelagerten Netzen gehören. Zuständigkeit vor Ort prüfen.',
+    );
+  }
+  const stamps = (k) =>
+    sources
+      .map((id) => catalog?.[id]?.[k])
+      .filter(validDay)
+      .sort();
+  const checked = stamps('checked'),
+    due = stamps('reviewOn');
+  const title = 'Regionale Engpässe · ' + axis;
+  const task = 'Netzgebiet und aktuelle Einschränkungen für ' + axis + ' am konkreten Netzpunkt abfragen.';
+  return {
+    kind: 'sax-constraint',
+    state: proof.current ? 'regional' : 'review',
+    title,
+    task,
+    question:
+      'Welche festen und flexiblen Leistungen können Sie für ' +
+      axis +
+      ' an diesem Netzpunkt ab wann anbieten? Welche Begrenzungen und Ausbaufristen gelten jeweils?',
+    proof,
+    sources,
+    details,
+    documents: [],
+    blocked: false,
+    pointPower: null,
+    availableFrom: null,
+    explanation:
+      'Die Übersicht zum Hochspannungsnetz hat keinen bestätigten Kartenstand für 2027. Eine freie Leistung am Standort ist daraus nicht ablesbar.',
+    observed: checked.length === sources.length ? checked[0] : null,
+    reviewOn: due.length === sources.length ? due[0] : null,
+  };
+}
+
+export function areaNotice(r, check, catalog) {
   const op = r.operator,
     q = r.req,
     a = op?.advisory;
   if (
-    op?.id !== 'lah' ||
+    !['lah', 'sdd', 'sos'].includes(op?.id) ||
     !q ||
     r.outOfArea ||
     r.levelConflict ||
@@ -23,6 +89,7 @@ export function areaNotice(r, check) {
     r.transfer?.canAddress === false
   )
     return null;
+  if (op.id !== 'lah') return saxonNotice(r, check, catalog);
   const storage =
       ['storage', 'mixed'].includes(q.project) ||
       (q.combined === 'yes' && ['solar', 'wind', 'generation'].includes(q.project)),
@@ -230,6 +297,31 @@ export function areaNotice(r, check) {
 
 export function areaNoticeHTML(note, refs = '') {
   if (!note) return '';
+  if (note.kind === 'sax-constraint')
+    return (
+      '<section class="reading"><h3>' +
+      h(note.title) +
+      '</h3>' +
+      (note.state === 'review'
+        ? '<p>Die Hinweise müssen erneut geprüft werden.</p>'
+        : '<ul>' +
+          note.details.map((v) => '<li>' + h(v) + '</li>').join('') +
+          '</ul>' +
+          (note.observed && note.reviewOn
+            ? '<p class="hint">Quellen geprüft am ' +
+              h(formatDay(note.observed)) +
+              ' · erneut prüfen bis ' +
+              h(formatDay(note.reviewOn)) +
+              '</p>'
+            : '')) +
+      '<p>' +
+      h(note.explanation) +
+      '</p><p>' +
+      h(note.task) +
+      '</p>' +
+      refs +
+      '</section>'
+    );
   return (
     '<section class="reading"><h3>Hinweis zur Vergabe</h3>' +
     (note.state === 'review'
