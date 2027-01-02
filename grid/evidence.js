@@ -228,7 +228,9 @@ function currentLink(grid, key, day) {
 // generic link in the operator heading would bypass the review and scope checks.
 export function operatorPortal(grid, r) {
   const key = r.operator?.portal;
-  if (!key || r.outOfArea || r.levelConflict || !currentLink(grid, key, r.day)) return null;
+  if (!key || r.outOfArea || r.levelConflict || r.locality?.canAddress === false ||
+      (r.operator?.id === 'edis' && r.req?.level === 'lv' && key === 'edis-zv') ||
+      !currentLink(grid, key, r.day)) return null;
   if (
     r.procedures?.some((x) => x.profile.entryLink === key) ||
     r.prechecks?.some((p) => p.route.link === key)
@@ -251,7 +253,9 @@ export function operatorPortal(grid, r) {
   return key;
 }
 export function applicationLinks(grid, x) {
-  if ((x.profile.eligibility?.berlinPath || x.profile.readiness) && x.fit !== 'possible') return [];
+  if ((x.profile.eligibility?.berlinPath || x.profile.readiness ||
+      x.profile.id?.startsWith('edis-lv-') || x.profile.id?.startsWith('swd-')) &&
+      x.fit !== 'possible') return [];
   if (
     !x.proof.current ||
     x.blocked ||

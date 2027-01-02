@@ -19,6 +19,7 @@ import { contextWorks } from './expansions.js';
 import { lookupRoutes } from './precheck.js';
 import { powerAt, convert, dayStatus, planningDay, validDay, MIN_DATE, quoteBKZ } from './power.js';
 import {
+  districtTarget,
   explicitOperator,
   openInputs,
   number,
@@ -339,6 +340,10 @@ export function applicability(p, r) {
       missing.push('Zusätzlichen Netzbezug und die Zuordnung als Mischanlage mit dem Betreiber klären.');
   }
   if (e.scopeCheck) missing.push(e.scopeCheck);
+  if (p.id?.startsWith('edis-lv-') && r.duration === 'unknown')
+    missing.push('Dauer des Netzanschlusses für den regulären digitalen Weg bestätigen.');
+  if (p.id === 'edis-lv-feed-route' && (r.combined === 'yes' || r.direction === 'both'))
+    missing.push('Gemeinsamen Netzpunkt sowie Bezug und Einspeisung vor einer Übernahme abstimmen.');
   if (e.service) {
     // A confirmed request for essential local services stays in Fair Grid.
     // Other procedures can explicitly exclude it and direct it to a separate route.
@@ -788,6 +793,28 @@ function projectProcedure(p, r, lead, allowStages) {
   if(p.operators?.includes('stg')) p=stuttgartDocuments(p,r);
   if (p.readiness) p = selectStages(p, r, allowStages);
   if (p.id === 'beu-pv-lv') p = bernauPV(p, r, lead);
+  if (p.id === 'edis-lv-draw') {
+    const prep = r.change === 'increase'
+      ? ['Bisher vereinbarten Bezug und beantragte Erhöhung am selben Netzpunkt getrennt bestätigen',
+         'Prüfen, ob ein Umbau oder eine Erweiterung der Netzkapazität benötigt wird']
+      : ['Lageplan oder Flurkarte in passendem Maßstab mit eingezeichnetem Gebäude',
+         'Grundriss mit gewünschtem Netzanschluss und gegebenenfalls Zählerplatz'];
+    p = { ...p, documents: [...prep, ...p.documents] };
+  }
+  if (p.id === 'edis-lv-feed-route' && r.change === 'increase')
+    p = { ...p, documents: ['Bisherige Leistung und neue Gesamtleistung einschließlich vorhandener Einheiten dokumentieren', ...p.documents] };
+  if (p.id === 'swd-pv-lv') {
+    const kw = convert(r.ratedPower, r.ratedUnit, 'kW');
+    const note = kw == null
+      ? 'Installierte Gesamtleistung in kWp ergänzen und einen bestehenden Grundstücksanschluss klären.'
+      : kw <= 30
+        ? 'Bei bestehendem Grundstücksanschluss und höchstens 30 kW insgesamt die Antwortfrist von einem Monat ab Eingang nach § 8 Abs. 7 EEG sowie den Portalweg vorrangig prüfen.'
+        : 'Anlagengröße, vorhandenen Anschluss und die besondere Regelung des § 8 Abs. 6a EEG bei mehr als 30 bis 100 kW prüfen.';
+    const scope = kw == null || kw <= 135
+      ? 'Die Wechselrichter-Scheinleistung separat abgleichen. Eine kWp-Angabe allein entscheidet die Prüfliste nicht.'
+      : 'Über 135 kWp den erweiterten Abschnitt der Checkliste und die Netzebene mit der Technik bestätigen.';
+    p = { ...p, documents: [...(kw == null || kw <= 100 ? [note] : []), scope, ...p.documents] };
+  }
   if (p.id === 'dus-repart') {
     const technical =
       r.level === 'mv'
@@ -981,9 +1008,14 @@ function localEvidence(operator, r, grid, day) {
   const excluded = !!slug && Object.hasOwn(groups.excluded, slug);
   const known = !!slug && (excluded || Object.hasOwn(groups.included, slug));
   const name = known ? (excluded ? groups.excluded : groups.included)[slug] : null;
-  const current = evidenceAt([groups.source], grid, day).current;
+  const current = evidenceAt([groups.source], grid, day).current &&
+    (!groups.through || (validDay(groups.through) && day <= groups.through));
+  const alternative = excluded && current ? districtTarget(operator, grid, r.level, day) : null;
   const task = excluded
-    ? name + ' ist im Gebietshinweis ausdrücklich ausgenommen. Anderen Netzbetreiber ermitteln.'
+    ? alternative
+      ? name + ' · Die Ortsteiltabelle nennt ' + alternative.name +
+        ' als Netzbetreiber. Grundversorger und Netzbetreiber können abweichen. Anschlussort und Netzebene dort bestätigen.'
+      : name + ' ist im Gebietshinweis ausdrücklich ausgenommen. Anderen Netzbetreiber ermitteln.'
     : !known
       ? groups.scope === 'city'
         ? 'Gesamtes Stadtgebiet als Hinweis. Ortsteil und Zuständigkeit am Netzpunkt bestätigen.'
@@ -997,6 +1029,7 @@ function localEvidence(operator, r, grid, day) {
     excluded,
     current,
     task,
+    ...(alternative ? { alternative } : {}),
     canAddress: known && !excluded && current,
     source: groups.source,
   };
@@ -1357,7 +1390,8 @@ export function evaluate(grid, input, now = new Date(), context) {
     applyLocationCheck(result, context?.state ?? null);
   // The regional service provider varies with the address. Keep the area
   // lookup available, but never direct a partial area to the filing portal.
-  if (operator?.id === 'rng' && !result.outOfArea && !result.levelConflict && !locality?.canAddress) {
+  if ((operator?.id === 'rng' || operator?.localities?.outsideOperator) &&
+      !result.outOfArea && !result.levelConflict && !locality?.canAddress) {
     for (const route of result.applicable) {
       route.withinWindow = false;
       route.blocked = true;

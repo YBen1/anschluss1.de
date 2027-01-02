@@ -337,6 +337,16 @@ export function quoteBKZ(request, tariffs, sources) {
       t,
     );
   if ((operator==='lzg'||t.flexReservation) && !leipzigScope(request,t)) return no('scope','Für diesen Fall die Grundlage des Zuschusses, bestellte Leistung und Abrechnung mit Netz Leipzig bestätigen. Keine Berechnung bei abweichenden kW- und kVA-Angaben, Mischbetrieb oder Sonderanschlüssen.',t);
+  if (operator === 'swd') {
+    if (t.source !== 'swd-price' || t.per !== 'kW' || t.provisional !== false ||
+        t.netCents.lv !== 15757 || t.netCents.mv !== 10614 || t.netCents['mv-lv'] !== 13283 ||
+        t.lowVoltage?.guidance !== 'swd-nav' || t.lowVoltage?.exemptKW !== 30)
+      return no('source', 'Ausgabe und Spalten des Schwedter Preisblatts prüfen.', t);
+    if (request.duration !== 'permanent' || request.redundancy !== 'single' ||
+        request.direction !== 'draw' ||
+        !['industry','commercial','charging','heat','electrolyser','datacenter'].includes(request.project))
+      return no('scope', 'Nur für einen dauerhaften, einfachen Bezugsanschluss. Sonderfälle mit dem Betreiber klären.', t);
+  }
   if (dual) {
     if (request.project === 'storage' || request.project === 'mixed' || request.direction !== 'draw')
       return no('special', 'Speicher und kombinierte Anschlüsse individuell mit RheinNetz klären.', t);

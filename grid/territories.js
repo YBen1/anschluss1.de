@@ -12,7 +12,7 @@ const key = (v) =>
 
 export { key as areaKey };
 
-export function findAreas(items, value = '', changes = []) {
+export function findAreas(items, value = '', changes = [], alternate = null) {
   const q = String(value ?? '').trim();
   if (!q) return { matches: items, exceptions: [], included: new Map() };
   const parts = q
@@ -47,11 +47,31 @@ export function findAreas(items, value = '', changes = []) {
     const yes = Object.entries(points.included)
       .filter(test)
       .map(([, name]) => name);
-    if (no.length) exceptions.push({ op, places: no, source: points.source });
+    if (no.length) {
+      const row = { op, places: no, source: points.source };
+      // A complete place name or an explicit city+district is needed for a
+      // second candidate. Never make a partial text hit a new connection.
+      const exact = no.some((name) =>
+        [name, ...name.split('/')].some((place) =>
+          key(q) === key(place) ||
+          (key(q).includes(key(place)) && hits([...provider, key(place)])),
+        ));
+      const target = exact ? alternate?.(op) : null;
+      if (target && items.some((x) => x.op.id === target.id)) row.alternative = target;
+      exceptions.push(row);
+    }
     if (yes.length) {
       included.set(op.id, { places: yes, source: points.source });
       matches.push(item);
     } else if (partial || (!no.length && hits([...provider, territory]))) matches.push(item);
+  }
+  for (const row of exceptions) {
+    if (!row.alternative) continue;
+    const target = items.find((item) => item.op.id === row.alternative.id);
+    if (!target || target.op.id === row.op.id) continue;
+    if (!matches.includes(target)) matches.push(target);
+    if (!included.has(target.op.id))
+      included.set(target.op.id, { places: row.places, source: row.source });
   }
   return { matches, exceptions, included };
 }

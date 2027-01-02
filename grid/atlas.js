@@ -11,7 +11,7 @@ import { tracks } from './markets.js';
 import { changeMatches, changeHTML } from './operator-changes.js';
 import { findAreas } from './territories.js';
 import { escapeHTML as h, external } from './markup.js';
-import { number, projectLabel, formatDay, PROJECT_TYPES, DIRECTIONS } from './project.js';
+import { number, projectLabel, formatDay, PROJECT_TYPES, DIRECTIONS, districtTarget } from './project.js';
 import { routeSummary } from './precheck.js';
 import { LEVELS, planningDay, dayStatus } from './power.js';
 import {
@@ -361,18 +361,21 @@ export function areaPanel(s) {
 export function areaRows(data, s, now = new Date()) {
   const all = compareOperators(data, s.values, { state: s.state || null, now });
   const changes = changeMatches(data, s.place, s.state, s.values.level, now);
-  const areas = findAreas(all, s.place, changes);
+  const areas = findAreas(all, s.place, changes,
+    (op) => districtTarget(op, data, s.values.level, planningDay(now)));
   const results = areas.matches.filter((x) => fitsView(x, s.route));
   const warnings = areas.exceptions
     .map(
       (x) =>
         '<div class="notice warn district-exception"><b>' +
         h(x.places.join(', ')) +
-        '</b> · Das Gebietsverzeichnis von ' +
-        h(x.op.name) +
-        ' nimmt ' +
-        (x.places.length > 1 ? 'diese Ortsteile' : 'diesen Ortsteil') +
-        ' ausdrücklich aus. Zuständigkeit am Netzpunkt klären. ' +
+        '</b> · ' +
+        (x.alternative
+          ? 'Die Ortsteiltabelle von ' + h(x.op.name) + ' nennt ' + h(x.alternative.name) +
+            ' als Netzbetreiber. Netzpunkt und Spannungsebene dort bestätigen. '
+          : 'Das Gebietsverzeichnis von ' + h(x.op.name) + ' nimmt ' +
+             (x.places.length > 1 ? 'diese Ortsteile' : 'diesen Ortsteil') +
+             ' ausdrücklich aus. Zuständigkeit am Netzpunkt klären. ') +
         source(data, x.source, 'Gebietshinweis') +
         '</div>',
     )

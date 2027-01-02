@@ -365,3 +365,17 @@ export function openInputs(req) {
   if (req.redundancy === 'n1') todo.push('Zweiten unabhängigen Netzpfad und Mehrkosten prüfen.');
   return todo;
 }
+
+// The applicant may switch after reviewing a source. The hit itself does
+// not confirm a connection point or the supplying company's identity.
+export function districtTarget(op,grid,level,day){
+  const area=op?.localities, source=grid?.sources?.[area?.source];
+  if(!area?.outsideOperator||!validDay(area.through)||!validDay(day)||day>area.through||
+     !source||source.policy!=='manual'||!validDay(source.checked)||source.checked>day||
+     !validDay(source.reviewOn)||day>=source.reviewOn||!op.sources.includes(area.source)||
+     !['auto','mv','lv'].includes(level))return null;
+  const target=grid.operators.find(row=>row.id===area.outsideOperator);
+  if(!target||target.id===op.id||target.role!=='vnb'||!target.states.some(s=>op.states.includes(s))||
+    (level!=='auto'&&(!target.levels.includes(level)||!op.levels.includes(level))))return null;
+  return {id:target.id,name:target.name,source:area.source,through:area.through};
+}

@@ -1,4 +1,4 @@
-import { PROJECT_TYPES, DIRECTIONS, UNITS, normalizeProject } from './project.js';
+import { PROJECT_TYPES, DIRECTIONS, UNITS, normalizeProject, districtTarget } from './project.js';
 import { LEVELS, BILLING, planningDay, pairedUnit } from './power.js';
 import { escapeHTML as h } from './markup.js';
 
@@ -72,7 +72,7 @@ export function projectHTML() {
    '<select id="operator"><option value="">Zuständigkeit noch offen</option></select>',
    '<p id="operator-basis" class="hint">Auswahl für die Vorprüfung. Die Zuständigkeit lässt sich im nächsten Schritt abfragen.</p>',
  )}
- ${wrap('locality', 'Ortsteil am Netzanschluss', '<select id="locality" aria-describedby="locality-help"><option value="">Ortsteil noch offen</option></select>', '<p id="locality-help" class="hint" aria-live="polite"></p>')}
+ ${wrap('locality', 'Ortsteil am Netzanschluss', '<select id="locality" aria-describedby="locality-help"><option value="">Ortsteil noch offen</option></select>', '<p id="locality-help" class="hint" aria-live="polite"></p><button id="locality-switch" type="button" class="text-button" hidden></button>')}
  ${dropdown('berlinSetup', 'Anschlusskonzept in Berlin', { unknown: 'Noch offen', ringOne: 'Offener 10-kV-Ring · 1 Transformator', ringMany: 'Offener 10-kV-Ring · mehrere Transformatoren', other: 'Anderer Netzaufbau' }, '<p class="hint">Nur für neue Anschlüsse bis 800 kVA. Das Netzkonzept mit dem Elektroplaner abgleichen.</p>')}
  ${dropdown('mdRoute', 'Anmeldung in Magdeburg', { standard: 'Standardverfahren', simple: 'Vereinfachtes Verfahren bis 30 kW' }, '<p class="hint">Für die vereinfachte Anmeldung unter „Leistung &amp; Sonderfälle“ die maßgebliche Anlagenleistung eintragen. Im Zweifel zuerst den Fachbetrieb fragen.</p>')}
  ${dropdown('priorAllocation', 'Bewerbung für dieselbe Liegenschaft im NRM-Verfahren innerhalb der letzten fünf Jahre?', yesNo)}
@@ -114,7 +114,8 @@ export function projectControls(root) {
   root.innerHTML = projectHTML();
   const el = (k) => root.querySelector('#' + k);
   const inputs = Array.from(root.querySelectorAll('input,select'));
-  let operators = [],
+  let catalogue = null,
+    operators = [],
     origin = null,
     queued = null;
   const visible = (id, yes) => {
@@ -222,10 +223,16 @@ export function projectControls(root) {
     const slug = el('locality').value.split(':')[1];
     const outside = Boolean(groups && Object.hasOwn(groups.excluded, slug));
     const partial = Boolean(groups?.partial && Object.hasOwn(groups.partial, slug));
+    const next = outside ? districtTarget(op, catalogue, el('level').value, planningDay()) : null;
+    const switcher = el('locality-switch');
+    switcher.hidden = !next;
+    switcher.textContent = next ? next.name + ' als Kandidaten auswählen →' : '';
     el('locality-help').textContent = !groups
       ? ''
       : outside
-        ? 'Vom Betreiber ausdrücklich ausgenommen. Anderen Netzbetreiber ermitteln.'
+        ? next
+          ? 'Laut Ortsteiltabelle betreibt ' + next.name + ' das örtliche Stromnetz. Netzpunkt und Ebene bestätigen. Lieferant und Netzbetreiber können abweichen.'
+          : 'Vom Betreiber ausdrücklich ausgenommen. Anderen Netzbetreiber ermitteln.'
         : partial
           ? 'Nur Teile des Ortsteils gehören zum Netzgebiet. Zuständigkeit an der genauen Adresse prüfen.'
           : slug
@@ -261,7 +268,7 @@ export function projectControls(root) {
           : 'Manuelle Auswahl · Zuständigkeit offen. ') +
         (el('level').value !== 'auto' && !op.levels.includes(el('level').value)
           ? 'Für diese Ebene fehlt ein passendes Profil.'
-          : op.area + '.');
+          : op.area.replace(/\.*$/, '.'));
   }
   function snapshot() {
     const settings = Object.fromEntries(inputs.map((x) => [x.id, x.value]));
@@ -289,6 +296,7 @@ export function projectControls(root) {
     refresh();
   }
   function attach(grid) {
+    catalogue = grid;
     operators = [...grid.operators].sort((a, b) => a.name.localeCompare(b.name, 'de'));
     const prior = queued ?? { id: el('operator').value, basis: origin, locality: el('locality').value };
     el('operator').innerHTML =
@@ -353,6 +361,15 @@ export function projectControls(root) {
     refresh();
     root.dispatchEvent(new CustomEvent('planning:change', { bubbles: true }));
   }
+  el('locality-switch').addEventListener('click', () => {
+    const op = operators.find((x) => x.id === el('operator').value);
+    const [id, slug] = el('locality').value.split(':');
+    if (!op?.localities || op.id !== id || !Object.hasOwn(op.localities.excluded, slug)) return;
+    const target = districtTarget(op, catalogue, el('level').value, planningDay());
+    if (!target) { refresh(); return; }
+    assign(target.id);
+    el('operator').focus();
+  });
   for (const node of inputs)
     node.addEventListener('change', () => {
       if (['project', 'direction', 'level'].includes(node.id)) set('chargingKVA', '');
