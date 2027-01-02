@@ -135,6 +135,7 @@ export function projectControls(root) {
       node.replaceChildren(new Option('Ortsteil noch offen', ''));
       for (const [list, title] of [
         ['included', 'Im Gebietshinweis'],
+        ['partial', 'Nur teilweise im Netzgebiet'],
         ['excluded', 'Ausdrücklich ausgenommen'],
       ]) {
         const rows = Object.entries(groups?.[list] ?? {});
@@ -220,17 +221,20 @@ export function projectControls(root) {
     visible('locality', Boolean(groups));
     const slug = el('locality').value.split(':')[1];
     const outside = Boolean(groups && Object.hasOwn(groups.excluded, slug));
+    const partial = Boolean(groups?.partial && Object.hasOwn(groups.partial, slug));
     el('locality-help').textContent = !groups
       ? ''
       : outside
         ? 'Vom Betreiber ausdrücklich ausgenommen. Anderen Netzbetreiber ermitteln.'
-        : slug
-          ? 'Ortsteil im Gebietshinweis. Zuständigkeit am Netzpunkt bestätigen lassen.'
-          : groups.scope === 'city'
-            ? 'Gesamtes Stadtgebiet laut Betreiberhinweis. Bitte Lage am Netzpunkt bestätigen.'
-            : 'Der Stadtname allein reicht hier für die Zuordnung nicht aus.';
-    el('locality-help').classList.toggle('notice', outside);
-    el('locality-help').classList.toggle('warn', outside);
+        : partial
+          ? 'Nur Teile des Ortsteils gehören zum Netzgebiet. Zuständigkeit an der genauen Adresse prüfen.'
+          : slug
+            ? 'Ortsteil im Gebietshinweis. Zuständigkeit am Netzpunkt bestätigen lassen.'
+            : groups.scope === 'city'
+              ? 'Gesamtes Stadtgebiet laut Betreiberhinweis. Bitte Lage am Netzpunkt bestätigen.'
+              : 'Der Stadtname allein reicht hier für die Zuordnung nicht aus.';
+    el('locality-help').classList.toggle('notice', outside || partial);
+    el('locality-help').classList.toggle('warn', outside || partial);
     visible(
       'maxActiveKW',
       op?.id === 'ewm' && !inc && dir !== 'draw' && ['solar', 'wind', 'generation'].includes(p),

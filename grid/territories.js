@@ -43,6 +43,7 @@ export function findAreas(items, value = '', changes = []) {
     const no = Object.entries(points.excluded)
       .filter(test)
       .map(([, name]) => name);
+    const partial = Object.entries(points.partial ?? {}).some(test);
     const yes = Object.entries(points.included)
       .filter(test)
       .map(([, name]) => name);
@@ -50,7 +51,7 @@ export function findAreas(items, value = '', changes = []) {
     if (yes.length) {
       included.set(op.id, { places: yes, source: points.source });
       matches.push(item);
-    } else if (!no.length && hits([...provider, territory])) matches.push(item);
+    } else if (partial || (!no.length && hits([...provider, territory]))) matches.push(item);
   }
   return { matches, exceptions, included };
 }

@@ -279,6 +279,29 @@ export function leipzigScope(q,t) {
  return true;
 }
 
+// RheinNetz prints two separately rounded prices. A project may specify
+// both values. Use the entered main unit, never sum or derive a second price.
+function rheinPrice(request, matches, sources) {
+  const basis = units.get(request.unit)?.[0];
+  const proof = sources['rng-price'];
+  if (
+    !basis || matches.length !== 2 ||
+    proof?.sha256 !== '4907e4fbb92c6c2cf25673485108baa1bb33574f8731ae2b23cbd3a19b700422' ||
+    proof.policy !== 'manual' ||
+    !['kW', 'kVA'].every((per) =>
+      matches.some((row) =>
+        row.id === 'bkz-rng-2027-' + per.toLowerCase() &&
+        row.source === 'rng-price' && row.per === per && row.provisional === false &&
+        ['hv', 'hv-mv', 'mv', 'mv-lv', 'lv'].every((key) => Number.isSafeInteger(row.netCents?.[key]) && row.netCents[key] > 0) &&
+        (per === 'kW' ? row.lowVoltage?.guidance === 'rng-nav' : !row.lowVoltage)
+      )
+    )
+  ) return null;
+  // Low voltage needs an explicitly supplied active demand for the NAV allowance.
+  const unit = basis === 'active' || request.billing === 'lv' ? 'kW' : 'kVA';
+  return matches.find((t) => t.per === unit);
+}
+
 export function quoteBKZ(request, tariffs, sources) {
   const no = (name, message, tariff = null) => ({ status: name, net: null, message, tariff });
   const { operator, billing, priceYear: year } = request;
@@ -295,9 +318,9 @@ export function quoteBKZ(request, tariffs, sources) {
       t.referenceYear === year &&
       t.from === year + '-01-01',
   );
-  if (matches.length !== 1)
-    return no('unavailable', 'Für dieses Jahr liegt kein eindeutiges Preisblatt vor.');
-  const t = matches[0];
+  const dual = operator === 'rng' && year === 2027;
+  const t = dual ? rheinPrice(request, matches, sources) : matches.length === 1 ? matches[0] : null;
+  if (!t) return no('unavailable', 'Für dieses Jahr liegt kein eindeutiges Preisblatt vor.');
   const src = sources[t.source];
   if (!src || src.policy === 'external' || !validDay(src.checked))
     return no('source', 'Quellennachweis prüfen.');
@@ -314,6 +337,15 @@ export function quoteBKZ(request, tariffs, sources) {
       t,
     );
   if ((operator==='lzg'||t.flexReservation) && !leipzigScope(request,t)) return no('scope','Für diesen Fall die Grundlage des Zuschusses, bestellte Leistung und Abrechnung mit Netz Leipzig bestätigen. Keine Berechnung bei abweichenden kW- und kVA-Angaben, Mischbetrieb oder Sonderanschlüssen.',t);
+  if (dual) {
+    if (request.project === 'storage' || request.project === 'mixed' || request.direction !== 'draw')
+      return no('special', 'Speicher und kombinierte Anschlüsse individuell mit RheinNetz klären.', t);
+    if (request.duration !== 'permanent' || request.redundancy !== 'single' ||
+        !['commercial', 'industry', 'charging', 'heat', 'electrolyser', 'datacenter'].includes(request.project))
+      return no('scope', 'Nur für einen einfachen, dauerhaften Bezugsanschluss. Sonderfälle mit RheinNetz klären.', t);
+    if (billing === 'lv' && powerAt(request, 'kW') === null)
+      return no('dimension', 'Für die 30-kW-Grenze in Niederspannung den tatsächlichen Bezug zusätzlich in kW angeben. Kein angenommener Leistungsfaktor.', t);
+  }
   if (billing === 'lv' && t.apparentLV) return apparentBranch(request, t, sources, no);
   if (t.priceBasis) {
     const annual = sources[t.priceBasis.annualSource];
@@ -391,7 +423,10 @@ export function quoteBKZ(request, tariffs, sources) {
       ...(store ? [network.source] : []),
       ...(t.priceBasis ? [t.priceBasis.annualSource] : []),
     ],
-    message: store
+    message: dual
+      ? 'Rechenbeispiel mit der Hauptangabe in ' + request.unit + '. Nur die Preisspalte je ' + t.per +
+        ' wird angesetzt. Die vereinbarte Abrechnung bei RheinNetz klären. Der Betrag sagt nichts über freie Leistung aus.'
+      : store
       ? 'Beispiel für einen netzgekoppelten Graustromspeicher. Voller bestellter Netzbezug ohne Nachlass angenommen. Die Einspeisung und der Energieinhalt erhöhen diesen Ansatz nicht. Mit dem Netzbetreiber bestätigen.'
       : 'Rechenbeispiel für den Baukostenzuschuss netto. Abrechnungsebene, Bestellung und Anwendbarkeit bestätigen lassen.',
   };

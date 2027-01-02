@@ -731,7 +731,47 @@ function hamburgPriority(p, r) {
     r.service === 'granted'
   );
 }
+// The split in Anlage 1 selects a checklist only, never the network point or its voltage.
+export function hamburgSheet(r) {
+  const total = powerAt(r, 'kVA', 'total', 'draw');
+  if (
+    r.operator !== 'hne' ||
+    !directionsOf(r).includes('draw') ||
+    r.aggregate !== 'yes' ||
+    total === null ||
+    total <= (r.project === 'storage' ? 300 : 1500)
+  )
+    return null;
+  if (total <= 12000 && r.level === 'mv') return 'ms';
+  if (total > 12000 && r.level === 'hv') return 'hs';
+  return null;
+}
+
+function hamburgDocuments(p, r) {
+  if (!p.forms?.length || !p.formGuide?.length) return p;
+  const sheet = hamburgSheet(r);
+  const scope = sheet === 'ms' ? 'Mittelspannung · S. 4–5' : 'Hochspannung · S. 6–7';
+  const keep = ['hh-application', 'hh-evidence', 'hh-privacy'];
+  const forms = p.forms.filter((id) => keep.includes(id) || (sheet && id.startsWith('hh-' + sheet + '-')));
+  const formGuide = p.formGuide.filter((item) => forms.includes(item.source));
+  const documents = p.documents.filter((v) => !(r.service === 'ordinary' && v.startsWith('DV ·')));
+  const condition = sheet === 'ms' ? 'E.8' : 'E.6';
+  const heading = sheet
+    ? 'Anlage 1 · ' + scope + '. Die Checkliste folgt der Bezugsleistung. HNE legt den tatsächlichen Anschluss fest.'
+    : 'Vor der Formularwahl Gesamtbezug in kVA oder MVA, gemeinsame Bedarfe und Spannung klären. Die Checkliste in Anlage 1 unterscheidet bis einschließlich 12 MVA und darüber. Bei Abweichung HNE fragen.';
+  if (r.change === 'increase')
+    documents.splice(1, 0, 'Bei Erhöhung die Checkliste für Bestand plus Mehrbedarf mit HNE bestätigen. Bisherigen Wert, neuen Wert und Endausbau getrennt mit HNE abgleichen');
+  if (sheet)
+    documents.splice(1, 0,
+      'E.1 und E.2 · Technischen Antrag und Netzrückwirkungen zusätzlich zu Anlage 1 vollständig ausfüllen und unterschreiben',
+      'E.4 · Maßstäblichen Lageplan mit Übergabestation, Einheiten, Straße, Flurstück, Grenzen, Bebauung und Leitungstrasse beifügen' + (sheet === 'ms' ? ' (mindestens 1:500)' : ''),
+      condition + ' · Für Erzeugung oder Notstrom ausgefüllt und unterschrieben beifügen. Bei reinem Speicher den Umfang mit HNE klären'
+    );
+  return { ...p, forms, formGuide, documents: [heading, ...documents] };
+}
+
 function projectProcedure(p, r, lead, allowStages) {
+  if (p.id === 'hh-fair') p = hamburgDocuments(p, r);
   if (hamburgPriority(p, r)) {
     p = {
       ...p,
@@ -925,6 +965,18 @@ function localEvidence(operator, r, grid, day) {
   const groups = operator?.localities;
   if (!groups) return null;
   const slug = r.locality?.split(':')[1];
+  if (slug && groups.partial && Object.hasOwn(groups.partial, slug)) {
+    const name = groups.partial[slug];
+    return {
+      name,
+      partial: true,
+      excluded: false,
+      current: evidenceAt([groups.source], grid, day).current,
+      canAddress: false,
+      task: name + ' liegt nur teilweise im Netzgebiet. Zuständigkeit anhand der genauen Anschlussadresse prüfen.',
+      source: groups.source,
+    };
+  }
   const excluded = !!slug && Object.hasOwn(groups.excluded, slug);
   const known = !!slug && (excluded || Object.hasOwn(groups.included, slug));
   const name = known ? (excluded ? groups.excluded : groups.included)[slug] : null;
@@ -1302,6 +1354,17 @@ export function evaluate(grid, input, now = new Date(), context) {
     (operator && req.level !== 'auto' && !operator.levels.includes(req.level))
   )
     applyLocationCheck(result, context?.state ?? null);
+  // The regional service provider varies with the address. Keep the area
+  // lookup available, but never direct a partial area to the filing portal.
+  if (operator?.id === 'rng' && !result.outOfArea && !result.levelConflict && !locality?.canAddress) {
+    for (const route of result.applicable) {
+      route.withinWindow = false;
+      route.blocked = true;
+      route.fit = 'clarify';
+      route.missing.unshift(locality?.task || 'Zuständigkeit am Anschlussort klären.');
+    }
+    result.quote = { net: null, status: 'area', message: 'Zuerst den Ort und die Zuständigkeit für den Stromanschluss klären.' };
+  }
   result.mapYears = mapYearsFor(grid, result, (ids) => evidenceAt(ids, grid, day));
   result.injection = injectionFor(result, (ids) => evidenceAt(ids, grid, day));
   result.checklist = checklistFor(result, (ids) => evidenceAt(ids, grid, day));
