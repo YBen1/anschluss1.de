@@ -195,6 +195,9 @@ function sitePage(entry, index, grid, see, origin, marked) {
       : null,
     req.ratedPower ? 'Anlagenleistung ' + number(req.ratedPower) + ' ' + req.ratedUnit : null,
     req.existing ? 'Vertraglicher Bezug ' + number(req.existing) + ' ' + req.existingUnit : null,
+    req.priorRequestMW != null
+      ? 'Frühere Mainzer Reservierungsanfragen am selben Anschluss in 24 Monaten · ' + number(req.priorRequestMW) + ' MW'
+      : null,
     req.agreedSinceMW != null
       ? 'Davon seit Beginn der Repartierung bei Westfalen Weser vereinbart ' +
         number(req.agreedSinceMW) +

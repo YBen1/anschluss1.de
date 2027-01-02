@@ -1,3 +1,4 @@
+import { previousMainz } from './mainz.js';
 import {
   convert,
   LEVELS,
@@ -215,10 +216,9 @@ export function normalizeProject(raw, now = new Date()) {
       ? pick(raw.works, ['unknown', 'yes', 'no'], 'unknown', 'die bauliche Erweiterung')
       : 'unknown';
   const maxActiveKW =
-    operator === 'ewm' &&
+    ((operator === 'ewm' && change === 'new') || operator === 'obn') &&
     direction !== 'draw' &&
-    ['solar', 'wind', 'generation'].includes(project) &&
-    change === 'new'
+    ['solar', 'wind', 'generation'].includes(project)
       ? measurement(raw.maxActiveKW, 'kW', 'Maximale Wirkleistung der Erzeugungsanlage', true)
       : null;
   const generatorKW =
@@ -317,6 +317,7 @@ export function normalizeProject(raw, now = new Date()) {
         : '',
     priorAllocation,
     agreedSinceMW,
+    priorRequestMW: previousMainz(raw, operator, direction, level),
     billing,
     priceYear,
     targetDate,

@@ -4,6 +4,7 @@ import { escapeHTML as h } from './markup.js';
 
 // These are operator descriptions of individual stages. Never add them together.
 const START = {
+  signedReceived: 'Ab Eingang des gegengezeichneten Angebots beim Betreiber',
   project: 'Ab Projektstart beim Betreiber',
   opening: 'Ab freigegebenem Beginn',
   closing: 'Ab Ende des Antragsfensters',
@@ -24,9 +25,10 @@ const SEQUENCE = [
   'acceptance',
   'rough',
   'processing',
+  'construction',
   'commission',
 ];
-const UNITS = { workingDays: 'Werktage', weeks: 'Wochen', months: 'Monate', years: 'Jahre' };
+const UNITS = { businessDays: 'Arbeitstage', workingDays: 'Werktage', weeks: 'Wochen', months: 'Monate', years: 'Jahre' };
 const QUALITY = { about: 'ca. ', within: 'max. ', window: '', validity: '', orMore: '' };
 function timeLabel(record) {
   return (
@@ -181,6 +183,8 @@ export function timingQuestion(plan) {
   if (!plan) return '';
   if (plan.rows?.some((r) => r.entry.stage === 'connectionPoint'))
     return 'Welche Unterlagen müssen für die Stellungnahme zum Netzpunkt und später für das Angebot jeweils vollständig vorliegen? Bitte nennen Sie die beiden Startzeitpunkte.';
+  if (plan.rows?.some((r) => r.entry.anchor === 'signedReceived'))
+    return 'Wann ist das gegengezeichnete Angebot bei Ihnen eingegangen? Welche Vorleistungen sind nötig und ab wann ist die Inbetriebsetzung möglich?';
   if (plan.rows?.some((r) => r.entry.anchor === 'studyIssued'))
     return 'Ab welchem Datum gelten die getrennten Bindefristen für die Studie und das Anschlussangebot? Wie wird die Reservierungsgebühr angerechnet?';
   if (plan.rough)

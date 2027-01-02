@@ -76,6 +76,7 @@ export function projectHTML() {
  ${dropdown('berlinSetup', 'Anschlusskonzept in Berlin', { unknown: 'Noch offen', ringOne: 'Offener 10-kV-Ring · 1 Transformator', ringMany: 'Offener 10-kV-Ring · mehrere Transformatoren', other: 'Anderer Netzaufbau' }, '<p class="hint">Nur für neue Anschlüsse bis 800 kVA. Das Netzkonzept mit dem Elektroplaner abgleichen.</p>')}
  ${dropdown('mdRoute', 'Anmeldung in Magdeburg', { standard: 'Standardverfahren', simple: 'Vereinfachtes Verfahren bis 30 kW' }, '<p class="hint">Für die vereinfachte Anmeldung unter „Leistung &amp; Sonderfälle“ die maßgebliche Anlagenleistung eintragen. Im Zweifel zuerst den Fachbetrieb fragen.</p>')}
  ${dropdown('priorAllocation', 'Bewerbung für dieselbe Liegenschaft im NRM-Verfahren innerhalb der letzten fünf Jahre?', yesNo)}
+ ${wrap('priorRequestMW', 'Frühere Bezugsreservierungen am selben Anschluss (MW)', '<input id="priorRequestMW" type="number" inputmode="decimal" min="0" max="1000000" step="any" placeholder="Noch offen" aria-describedby="mainz-help">', '<p id="mainz-help" class="hint">Nur frühere Reservierungsanfragen dieses Antragstellers aus den letzten 24 Monaten zusammenzählen. Aktuelle Anfrage und bisherigen vertraglichen Bezug weglassen. Keine früheren Anfragen? 0 eintragen.</p>')}
  ${wrap('agreedSinceMW', 'Seit Beginn des Verfahrens vereinbarter Bezug (MW)', '<input id="agreedSinceMW" type="number" inputmode="decimal" min="0" max="1000" step="any" placeholder="Anteil offen" aria-describedby="agreed-since-hint">', '<p id="agreed-since-hint" class="hint">Nur den Anteil am bisherigen Bezug seit Einführung der Repartierung zählen. Lag der gesamte Bestand vor dem Verfahren, 0 eintragen. Im Zweifel leer lassen.</p>')}
  <details class="advanced-settings"><summary>Leistung &amp; Sonderfälle</summary>
  ${wrap('pairedPower', 'Zweite Bezugsangabe', '<input id="pairedPower" type="number" inputmode="decimal" min="0.000001" step="any" placeholder="Offen" aria-describedby="paired-hint">', '<p class="hint" id="paired-hint">Nur ausfüllen, wenn beide Leistungswerte für denselben Bezug vorliegen. Nennleistung und Speicherkapazität separat angeben.</p>')}
@@ -244,8 +245,15 @@ export function projectControls(root) {
     el('locality-help').classList.toggle('warn', outside || partial);
     visible(
       'maxActiveKW',
-      op?.id === 'ewm' && !inc && dir !== 'draw' && ['solar', 'wind', 'generation'].includes(p),
+      ((op?.id === 'ewm' && !inc) || op?.id === 'obn') &&
+        dir !== 'draw' && ['solar', 'wind', 'generation'].includes(p),
     );
+    el('max-active-help').textContent = op?.id === 'obn'
+      ? 'Für den Anmeldeweg ab 135 kW die maßgebliche Anlagenleistung mit dem Fachbetrieb prüfen. Die Einspeisung am Netzpunkt und die Modulleistung können abweichen.'
+      : 'E-Werk Netze wählt damit den Anmeldeweg. Die am Netzpunkt geplante Einspeisung kann abweichen.';
+    if (op?.id === 'obn' && p === 'storage')
+      el('rated-power-hint').textContent =
+        'Für das Speicherverfahren ab 135 kW die maßgebliche Anlagenleistung bestätigen lassen. Der Energieinhalt in MWh beschreibt eine andere Größe.';
     visible('works', op?.id === 'ewm' && inc && dir !== 'feed' && el('level').value === 'mv');
     for (const [k, v] of [
       ['mv', 'Mittelspannung · 20 kV'],
@@ -259,6 +267,9 @@ export function projectControls(root) {
       'generatorKW',
       op?.id === 'eg' && dir !== 'draw' && ['solar', 'wind', 'storage', 'generation'].includes(p),
     );
+    visible('priorRequestMW', op?.id === 'mzn' && dir !== 'feed' &&
+      ['mv','hv'].includes(el('level').value) &&
+      ['storage','datacenter','industry','commercial','charging','heat','electrolyser'].includes(p));
     visible('agreedSinceMW', op?.id === 'wwn' && inc && dir !== 'feed');
     visible('priorAllocation', op?.id === 'nrm' && dir !== 'feed');
     el('operator-basis').textContent = !op
@@ -324,6 +335,7 @@ export function projectControls(root) {
     );
   }
   function clearLocalPower() {
+    set('priorRequestMW', '');
     set('installationDate', '');
     set('berlinSetup', defaults.berlinSetup);
     set('mdRoute', defaults.mdRoute);

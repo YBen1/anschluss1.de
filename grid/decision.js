@@ -1,3 +1,4 @@
+import { mainzStep } from './mainz.js';
 import { stageAvailability, filingConditions, selectStages } from './filing-stages.js';
 import { filingCheck } from './filing.js';
 import { candidateRequest } from './candidate.js';
@@ -253,6 +254,16 @@ function saarbrueckenNotes(p, r, reasons, missing) {
   );
 }
 
+// Portal URLs are deliberately absent in the first-planning view. The
+// verification of the user's inputs must be identical before and after login.
+const OBERHAUSEN_INTAKE = new Set(['obn-store-ns', 'obn-store-ms', 'obn-feed-ns', 'obn-feed-ms']);
+
+function exceedsPlantRating(r) {
+  const kw = r.project === 'storage' ? convert(r.ratedPower, r.ratedUnit, 'kW') : r.maxActiveKW;
+  const exported = directionsOf(r).includes('feed') ? powerAt(r, 'kW', 'additional', 'feed') : null;
+  return kw != null && exported != null && exported > kw;
+}
+
 export function applicability(p, r) {
   const e = p.eligibility;
   const reasons = [],
@@ -338,6 +349,17 @@ export function applicability(p, r) {
       );
     if (r.direction === 'both' && ['solar', 'wind', 'generation'].includes(r.project))
       missing.push('Zusätzlichen Netzbezug und die Zuordnung als Mischanlage mit dem Betreiber klären.');
+  }
+  if (OBERHAUSEN_INTAKE.has(p.id)) {
+    const store = r.project === 'storage';
+    if (r.combined === 'yes' || (!store && r.direction === 'both'))
+      missing.push('Netzbezug, Einspeisung und die Unterlagen für den gemeinsamen Netzpunkt in Oberhausen abstimmen.');
+    if (exceedsPlantRating(r))
+      missing.push('Die Einspeisung übersteigt die angegebene Anlagenleistung. Bezugspunkt und Ausbaustufe vor der Formularwahl prüfen.');
+    if (r.change === 'increase')
+      missing.push('Bestand und Zubau getrennt angeben. Maßgebliche Leistung an der Grenze von 135 kW für die Erweiterung bestätigen lassen.');
+    if (store && r.direction !== 'feed')
+      missing.push('Speicher über den vorgesehenen Betreiberweg klären. Netzbezug und dessen Genehmigung vorab separat bestätigen lassen.');
   }
   if (e.scopeCheck) missing.push(e.scopeCheck);
   if (p.id?.startsWith('edis-lv-') && r.duration === 'unknown')
@@ -776,7 +798,22 @@ function hamburgDocuments(p, r) {
   return { ...p, forms, formGuide, documents: [heading, ...documents] };
 }
 
-function projectProcedure(p, r, lead, allowStages) {
+function projectProcedure(p, r, lead, allowStages, fit) {
+  if (p.entryLink === 'obn-producer' && fit.fit !== 'outside') {
+    // The operator's two document lists cover disjoint plant ratings. The
+    // requested feed-in at the connection point cannot choose one of them.
+    if (fit.threshold?.pass !== true || exceedsPlantRating(r)) {
+      p = { ...p,
+        summary: 'Der Weg hängt von der Anlagenleistung ab. Den Wert in kW mit dem Fachbetrieb prüfen, bevor Sie die Antragsunterlagen zusammenstellen.',
+        documents: ['Leistungsangaben der Anlage, gewünschte Einspeisung und Netzebene abgleichen'],
+        next: 'Anlagenleistung und Netzebene bestätigen. Danach die Unterlagen im Einspeiserportal prüfen.',
+      };
+      delete p.entryLink;
+      delete p.forms;
+      delete p.formGuide;
+    }
+  }
+  if (p.drawReservation) p = mainzStep(p, r, allowStages);
   if (p.id === 'hh-fair') p = hamburgDocuments(p, r);
   if (hamburgPriority(p, r)) {
     p = {
@@ -876,6 +913,7 @@ export function proceduresFor(grid, r, now = new Date()) {
           r,
           lead,
           fit.fit === 'possible' && proof.current && schedule.phase === 'guide',
+          fit,
         ),
         filing: fit.fit === 'outside' ? null : filingCheck(p, r),
         ...fit,
@@ -1273,12 +1311,20 @@ export function evaluate(grid, input, now = new Date(), context) {
       tasks.push('Zuständigkeit für den konkreten Netzpunkt beim Betreiber bestätigen.');
     if (req.level !== 'auto' && !operator.levels.includes(req.level))
       tasks.push('Für die gewählte Spannungsebene fehlt ein passendes Betreiberprofil.');
+    if (!applicable.length && operator.id === 'obn' && ['lv', 'mv'].includes(req.level) &&
+        (req.project === 'storage' || (req.direction !== 'draw' && ['solar', 'wind', 'generation'].includes(req.project)))) {
+      const basis = req.project === 'storage' ? convert(req.ratedPower, req.ratedUnit, 'kW') : req.maxActiveKW;
+      if (basis != null && (basis >= 135) !== (req.level === 'mv'))
+        tasks.push('Leistung und Netzebene fallen in unterschiedliche Anmeldewege. Ab 135 kW nennt Oberhausen im Standardverfahren E.1 und E.8 für Mittelspannung. Den Sonderfall im Einspeiserportal klären.');
+    }
     if (!applicable.length)
       tasks.push(
         'Bei diesem Betreiber ist für den Bedarf kein passender Ablauf belegt. Individuelle Anfrage klären.',
       );
     for (const p of applicable) {
       tasks.push(...p.missing);
+      if (p.profile.mainzReview && p.proof.current && p.phase === 'guide' && !p.blocked)
+        tasks.push(p.profile.mainzReview.notice);
       if (requiresHour(p))
         tasks.push('Die Antragsfrist endet heute. Uhrzeit und Annahme der Unterlagen vorab bestätigen.');
       if (!p.proof.current) tasks.push('Verfahrensstand beim Betreiber erneut prüfen.');

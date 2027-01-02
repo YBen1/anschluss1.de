@@ -14,6 +14,7 @@ export function candidateRequest(values, operator = null, { fromPlanner = false 
     existing: null,
     existingUnit: values.unit,
     agreedSinceMW: null,
+    priorRequestMW: null,
     billing: 'auto',
     priorAllocation: 'unknown',
     service: values.service === 'granted' ? 'unknown' : values.service,
@@ -37,7 +38,7 @@ export function omittedLocalFacts(v) {
     value !== null && value !== undefined && value !== '' && value !== 'unknown' && value !== 'auto';
   const omitted = [];
   if (v.locality) omitted.push('Ortsteil');
-  if ([v.existing, v.agreedSinceMW, v.priorAllocation].some(present))
+  if ([v.existing, v.agreedSinceMW, v.priorRequestMW, v.priorAllocation].some(present))
     omitted.push('Bestand und frühere Anträge');
   if (present(v.billing)) omitted.push('Abrechnungsebene');
   if (v.service === 'granted' || present(v.support)) omitted.push('bestätigte Einstufungen');
