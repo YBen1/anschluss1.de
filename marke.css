@@ -3133,3 +3133,67 @@ label.task {
     min-height: 34px;
   }
 }
+
+.filing-periods {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0;
+}
+.filing-periods > li {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.filing-periods > li:last-child {
+  padding-bottom: 0;
+}
+.filing-periods .row-title {
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.filing-periods .facts-list {
+  margin: 8px 0 0;
+}
+.filing-periods .facts-list > div {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 204px), 1fr));
+  gap: 5px 16px;
+  padding: 6px 0;
+  border: none;
+}
+.filing-periods :is(dt,dd) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Herstellungskosten bleiben getrennt von der BKZ-Auskunft. */
+.house-cost .house-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem 1rem;
+}
+.house-cost label:not([hidden]) {
+  display: grid;
+  align-content: end;
+  gap: .35rem;
+  font-weight: 600;
+  min-width: 0;
+}
+.house-cost input, .house-cost select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  font-size: 1rem;
+}
+.house-cost .house-answer {
+  font-variant-numeric: tabular-nums;
+  margin-block: 1rem .75rem;
+  border-inline-start: .2rem solid currentColor;
+  padding-inline-start: .85rem;
+  overflow-wrap: anywhere;
+}
+.house-cost .house-answer p {
+  margin-block: .35rem;
+}
+.house-cost .house-answer strong { font-size: 1.12em; }

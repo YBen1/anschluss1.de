@@ -1,3 +1,6 @@
+import { houseQuestions } from './house.js';
+import { firstStageNotes, stageList } from './filing-stages.js';
+import { stuttgartQuestions } from './stuttgart.js';
 import { filingSteps, questionsForFiling } from './filing.js';
 import { timingQuestion } from './durations.js';
 import { PROJECT_TYPES, projectLabel, formatDay, number } from './project.js';
@@ -101,8 +104,12 @@ export function tasksFor(r) {
   for (const p of r.outOfArea || r.levelConflict || r.routeGate ? [] : r.applicable)
     sections.push({
       title: p.profile.title + (p.fit === 'clarify' ? ' · falls einschlägig' : ''),
-      items: [...filingSteps(p), ...p.profile.documents],
-      source: p.filing?.source ?? p.profile.operatorSources?.[r.operator?.id] ?? p.profile.sources[0],
+      items: [...filingSteps(p), ...p.profile.documents, ...firstStageNotes(p)],
+      source:
+        stageList(p)?.source ??
+        p.filing?.source ??
+        p.profile.operatorSources?.[r.operator?.id] ??
+        p.profile.sources[0],
     });
   sections.push({ title: 'Offene Prüfschritte', items: r.tasks });
   return sections.filter((s) => s.items.length);
@@ -170,6 +177,7 @@ function preparationNote(r, site, mode, grid) {
 }
 
 export function requestDraft(r, site, grid) {
+  const house = houseQuestions(r);
   const mode = draftMode(r);
   if (mode.kind === 'list') return preparationNote(r, site, mode, grid);
   const req = r.req;
@@ -270,7 +278,7 @@ export function requestDraft(r, site, grid) {
     lines.push(
       'Bitte teilen Sie uns mit, welche Vorprüfung Sie an der genannten Leistungsgrenze verlangen und wie der Nachweis zu erbringen ist.',
     );
-  lines.push(...questionsForFiling(r));
+  lines.push(...questionsForFiling(r),...stuttgartQuestions(r));
   if (req.redundancy === 'n1') lines.push('Wir wünschen eine Prüfung der N−1-Versorgung.');
   if (req.duration === 'temporary')
     lines.push(
@@ -284,6 +292,11 @@ export function requestDraft(r, site, grid) {
       ? [
           'Bitte weisen Sie freie Leistung für Bezug und Einspeisung getrennt aus. Falls Sie nach Eingang priorisieren, welchen Rang hätte unsere Anfrage und wie viel Leistung wäre vorrangig zu berücksichtigen?',
           'Falls der nächstgelegene Punkt nicht ausreicht, nennen Sie bitte eine Alternative sowie die nach Ausbau erwartete Leistung mit Termin und unverbindlicher Kostenspanne.',
+        ]
+      : []),
+    ...(r.applicable?.some((x) => stageList(x))
+      ? [
+          'Bitte klären Sie, ob der Stand bereits für eine Reservierung genügt. Welches Datenblatt und welche Nachweise der ersten Stufe akzeptieren Sie? Wie ist der vorgeschlagene Netzpunkt anzunehmen und welche Frist gilt für die folgende Stufe?',
         ]
       : []),
     ...(r.applicable?.some(
@@ -315,7 +328,7 @@ export function requestDraft(r, site, grid) {
           'Wann ist das Netzportal wieder nutzbar und welcher Einreichungsweg steht in der Zwischenzeit zur Verfügung?',
         ]
       : []),
-    'Bitte teilen Sie uns das einschlägige Verfahren, Termine, Voraussetzungen für eine Reservierung, anwendbare Anschlussbedingungen, benötigte Unterlagen und die voraussichtlichen Kosten einschließlich möglicher Sicherheiten mit.',
+    ...(house.length ? house : ['Bitte teilen Sie uns das einschlägige Verfahren, Termine, Voraussetzungen für eine Reservierung, anwendbare Anschlussbedingungen, benötigte Unterlagen und die voraussichtlichen Kosten einschließlich möglicher Sicherheiten mit.']),
     'Bitte informieren Sie uns vorab über etwaige Kosten. Eine kostenpflichtige Prüfung wird hiermit nicht beauftragt.',
     '',
     'Mit freundlichen Grüßen',

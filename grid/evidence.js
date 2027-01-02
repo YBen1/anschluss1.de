@@ -1,5 +1,9 @@
+import { stageList } from './filing-stages.js';
 import { caseLinks } from './related-cases.js';
 import { filingSteps } from './filing.js';
+import { houseHTML } from './house-cost.js';
+import { stuttgartHTML } from './stuttgart-cost.js';
+import { leipzigHTML } from './leipzig-cost.js';
 import { advanceHTML } from './advance.js';
 import { studyHTML } from './study-price.js';
 import { networkSummary } from './expansion-summary.js';
@@ -246,7 +250,7 @@ export function operatorPortal(grid, r) {
   return key;
 }
 export function applicationLinks(grid, x) {
-  if (x.profile.eligibility?.berlinPath && x.fit !== 'possible') return [];
+  if ((x.profile.eligibility?.berlinPath || x.profile.readiness) && x.fit !== 'possible') return [];
   if (
     !x.proof.current ||
     x.blocked ||
@@ -296,12 +300,13 @@ const FORM_STAGE = {
   check: 'Vorab klären',
   voltage: 'Spannung prüfen',
   later: 'Inbetriebnahme',
+  design: 'Errichtungsplanung',
   read: 'Information',
 };
 
 function guideMarkup(grid, x, links) {
   const p = x.profile;
-  if (p.eligibility?.berlinPath && x.fit !== 'possible') return '';
+  if ((p.eligibility?.berlinPath || p.readiness) && x.fit !== 'possible') return '';
   const active = ['open', 'guide'].includes(x.phase) && !requiresHour(x);
   const advance = x.filing && ['schedule', 'future'].includes(x.phase);
   if (!p.formGuide || !x.proof.current || x.blocked || x.fit === 'outside' || (!active && !advance))
@@ -331,6 +336,39 @@ function guideMarkup(grid, x, links) {
       ? 'Unterlagen nach Klärung'
       : 'Welche Unterlagen passen?';
   return '<div class="form-guide"><h4>' + heading + '</h4><ol>' + rows.join('') + '</ol></div>';
+}
+function stagesHTML(grid, x) {
+  const info = stageList(x);
+  if (!info) return '';
+  const rows = info.periods
+    .map(
+      (s) =>
+        '<li><div class="row-title"><strong>Stufe ' +
+        s.stage +
+        '</strong><span>' +
+        h(s.term) +
+        '</span></div>' +
+        '<dl class="facts-list">' +
+        def('Mit Genehmigungspflicht', s.permit) +
+        def('Ohne Genehmigungspflicht', s.exempt) +
+        '</dl></li>',
+    )
+    .join('');
+  return (
+    '<details class="evidence filing-stages"><summary>' +
+    h(info.label) +
+    ' · Vier Stufen bis zur dauerhaften Reservierung</summary>' +
+    '<div class="reading"><p>Den vorgeschlagenen Netzpunkt annehmen und alle Nachweise für die erreichte Stufe vorlegen. Zuerst klären, ob das Vorhaben genehmigungspflichtig ist.</p>' +
+    '<ol class="filing-periods" role="list">' +
+    rows +
+    '</ol>' +
+    '<p class="hint">Jeder Zeitraum gilt für eine Stufe. Den konkreten Ablauf der Bestätigung entnehmen. Auch für die letzte Stufe sind die Belege der Vorstufen und anschließend die fristgerechte Errichtungsplanung wichtig.</p>' +
+    '<p>' +
+    h(info.note) +
+    '</p>' +
+    source(grid, info.source, 'Stufentabelle bei WEMAG Netz prüfen') +
+    '</div></details>'
+  );
 }
 export function procedureHTML(grid, x, operator) {
   const links = applicationLinks(grid, x);
@@ -384,6 +422,7 @@ export function procedureHTML(grid, x, operator) {
  ${def('Kosten oder Sicherheit', p.fees)}${def('Bindung und Verfall', p.reservation)}
  ${def('Bei Engpässen', p.alternative)}${p.contact ? def('Kontakt', p.contact) : ''}</dl>
  <h4>Erforderliche Unterlagen prüfen</h4>${list(p.documents)}</div></details>
+ ${stagesHTML(grid, x)}
  ${guide}
  ${registration ? '<div class="inline-links">' + source(grid, registration, 'Für das Hausanschlussportal registrieren') + '</div><p class="hint">Zur Vorbereitung. Die Annahme der Unterlagen im Portal prüfen.</p>' : ''}
  ${links.includes(p.entryLink) ? '<div class="inline-links">' + source(grid, p.entryLink, p.channel === 'form' ? 'Formular beim Betreiber ansehen' : 'Betreiberportal ansehen') + '</div>' : ''}
@@ -443,6 +482,7 @@ export function operatorMap(grid, r) {
     return null;
   if (grid.prechecks?.some((x) => x.operator === op.id && x.link === key)) return null;
   const entry = grid.access?.find((x) => x.operator === op.id && x.link === key);
+  if (entry?.grade === 'conflict') return null;
   if (!entry || entry.grade === 'unverified') return key;
   if (entry.nextReview <= r.day || entry.observed > r.day || r.mapYears?.status === 'review') return null;
   const levels = r.req?.level === 'auto' || entry.levels.includes(r.req?.level);
@@ -479,14 +519,17 @@ export function precheckHTML(grid, r) {
  ${r.prechecks
    .map((x) => {
      const v = x.route,
-       manual = !x.proof.current || ['outside', 'boundary'].includes(x.fit),
+       manual =
+         !x.proof.current ||
+         (v.kind === 'map' && v.access === 'unknown') ||
+         ['outside', 'boundary'].includes(x.fit),
        target = grid.sources[manual ? v.sources[0] : v.link];
      const text = ['day', 'quick'].includes(x.route.kind)
        ? 'Auskunft aufrufen'
        : x.route.kind === 'map'
          ? 'Kartenhinweise öffnen'
          : 'Entfernung prüfen';
-     const warning = !x.proof.current || ['boundary', 'outside', 'input', 'scope'].includes(x.fit);
+     const warning = manual || ['input', 'scope'].includes(x.fit);
      return `<article data-route="${h(v.id)}">
    <div class="route-header"><b>${h(x.direction)}${x.reason ? ' · ' + h(x.reason) : ''}</b>${pill(x.status, warning ? 'caution' : '')}</div>
    <p>${h(v.title)} · ${h(['day', 'quick'].includes(v.kind) ? x.range.split(' · ')[0] : x.range)}${r.req.level === 'auto' && ['day', 'quick'].includes(v.kind) ? ' · ' + h(levelsText(v.levels)) : ''}</p>
@@ -520,7 +563,10 @@ function localProcedures(grid, r) {
  ${networkSummary(r.works, (keys) => sources(grid, keys))}
  ${r.indicators?.length ? '<h3>Regionales Umfeld</h3><p class="hint">Aus diesen Angaben lässt sich keine freie Leistung ableiten.</p>' + indicatorHTML(grid, r.indicators, r.day) : ''}
  ${advanceHTML(r.advance, (keys) => sources(grid, keys), euro)}
- ${billingNote(grid, r.quote, r.req)}`;
+ ${houseHTML(r, (keys) => sources(grid, keys))}
+ ${billingNote(grid, r.quote, r.req)}
+ ${leipzigHTML(r, (keys) => sources(grid, keys))}
+ ${stuttgartHTML(r, (keys) => sources(grid, keys))}`;
 }
 export function assessmentHTML(grid, r) {
   const localMessage = r.locality && r.message.includes(r.locality.task);

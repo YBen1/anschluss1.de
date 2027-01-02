@@ -257,6 +257,28 @@ function commercialBranch(request, t, srcs, count, no) {
   };
 }
 
+// The Leipzig table relates kVA and kW for pricing only. Never change the
+// engineering input or use a price conversion for the technical application.
+export function leipzigScope(q,t) {
+ const b=t?.flexReservation;
+ if(t?.id!=='bkz-lzg-2027'||t.operator!=='lzg'||t.referenceYear!==2027||t.from!=='2027-01-01'||
+ t.provisional!==false||t.charge!=='bkz'||t.direction!=='draw'||t.per!=='kW'||t.source!=='lzg-prices27'||
+ b?.operator!==t.operator||b.source!==t.source||b.year!==t.referenceYear||
+ b.formula!=='kVA = kW / 0.9'||b.ratioPermille!==900||b.flexBilling!=='mv'||
+ b.additionalBasisPoints!==5000||b.reservationBasisPoints!==2500||b.fromKW!==135||
+ t.netCents?.[q.billing]!==({lv:7714,'mv-lv':9427,mv:9518,'hv-mv':10358})[q.billing]||
+ !['lv','mv-lv','mv','hv-mv'].includes(q.billing)) return false;
+ if(q.operator!=='lzg'||q.direction!=='draw'||q.duration!=='permanent'||q.change!=='new'||
+ !['datacenter','industry','commercial','charging','heat','electrolyser'].includes(q.project)||
+ q.combined==='yes'||q.redundancy==='n1'||q.energyMWh>0||['green','grid'].includes(q.storage)||
+ !['lv','mv'].includes(q.level)||q.priceYear!==b.year)return false;
+ const kw=powerAt(q,'kW'),kva=powerAt(q,'kVA');
+ if(q.pairedPower!=null&&(!(kw>0)||!(kva>0)))return false;
+ if(kw!==null&&kva!==null&&Math.round(kw*1e6)*1000!==Math.round(kva*1e6)*b.ratioPermille)return false;
+ if(q.level==='lv'&&(!(kw>0)||kw>135))return false;
+ return true;
+}
+
 export function quoteBKZ(request, tariffs, sources) {
   const no = (name, message, tariff = null) => ({ status: name, net: null, message, tariff });
   const { operator, billing, priceYear: year } = request;
@@ -291,6 +313,7 @@ export function quoteBKZ(request, tariffs, sources) {
       'Bei einer Erhöhung zuerst die bereits bezahlte und neu zu berechnende Leistung klären.',
       t,
     );
+  if ((operator==='lzg'||t.flexReservation) && !leipzigScope(request,t)) return no('scope','Für diesen Fall die Grundlage des Zuschusses, bestellte Leistung und Abrechnung mit Netz Leipzig bestätigen. Keine Berechnung bei abweichenden kW- und kVA-Angaben, Mischbetrieb oder Sonderanschlüssen.',t);
   if (billing === 'lv' && t.apparentLV) return apparentBranch(request, t, sources, no);
   if (t.priceBasis) {
     const annual = sources[t.priceBasis.annualSource];

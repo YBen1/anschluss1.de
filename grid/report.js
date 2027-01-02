@@ -1,4 +1,7 @@
+import { houseRoute } from './house.js';
+import { reservationNotes } from './filing-stages.js';
 import { filingSteps } from './filing.js';
+import { leipzigHTML } from './leipzig-cost.js';
 import { advanceHTML } from './advance.js';
 import { studyHTML } from './study-price.js';
 import { networkSummary } from './expansion-summary.js';
@@ -108,7 +111,7 @@ function proceedings(item, grid, see) {
       const refs = override
         ? p.sources.filter((k) => k === override || !Object.values(p.operatorSources).includes(k))
         : p.sources;
-      const explanation = unique([...q.reasons, ...q.missing, ...filingSteps(q)]);
+      const explanation = unique([...q.reasons, ...q.missing, ...filingSteps(q), ...reservationNotes(q), ...(houseRoute(r)?.id === p.id ? p.documents : [])]);
       const registration = preparationPortal(grid, q);
       return `<article class="process"><h3>${h(p.title)}${see([...refs, ...applicationLinks(grid, q)])}</h3>
   <p class="meta">${h(METHODS[p.method])} · ${h(applicationLabel(q))} · ${q.fit === 'possible' ? 'Profil passt zur Eingabe' : 'Zuordnung klären'}${!q.proof.current ? ' · Quelle erneut prüfen' : ''}</p>
@@ -235,7 +238,7 @@ function sitePage(entry, index, grid, see, origin, marked) {
  ${r.referral && !conflict ? '<p><b>Nach der lokalen Prüfung</b> · ' + h(r.referral.reason) + ' · ' + h(r.referral.task) + (r.referral.example ? ' ' + h(r.referral.example) : '') + see([r.referral.source]) + '</p>' : ''}
  ${r.transfer && !conflict ? '<p><b>Antragsweg</b> · ' + h(r.transfer.note) + see(r.transfer.sources) + '</p>' : ''}
  ${routeBlock(r, see)}${mapYearsHTML(r.mapYears, see)}${proceedings(entry, grid, see)}
- ${contextRows(r, see)}${networkSummary(r.works, see, true)}${advanceHTML(r.advance, see, euro)}${quoteBlock(r, see)}
+ ${contextRows(r, see)}${networkSummary(r.works, see, true)}${advanceHTML(r.advance, see, euro)}${quoteBlock(r, see)}${leipzigHTML(r, see, true)}
  ${r.timePlan ? '<h3>Zeitrahmen</h3>' + timingHTML(r.timePlan, see) : ''}
  <p class="note">Der Termin für Planung, Bau und Inbetriebnahme ist offen. Antragsstichtage oder angekündigte Rückmeldungen ersetzen keine verbindliche Bauzeit.</p>
  </section>

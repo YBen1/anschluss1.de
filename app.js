@@ -1259,6 +1259,7 @@ const netData = setupNetData({
   getSite: () => site,
   getRequest,
   getState: () => locationState(site),
+  locate: (point) => boundary && inGermany(point, boundary) ? locationState(point) : null,
   chooseState,
   showView,
   toast,

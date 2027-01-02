@@ -36,7 +36,7 @@ export function accessRows(grid, day = planningDay(), filter = {}) {
       ...new Set([entry.link, ...entry.sources, ...checks.flatMap((c) => [c.link, ...c.sources])]),
     ];
     const refs = keys.map((k) => grid.sources[k]);
-    const needsReview =
+    const stale =
       checks.length !== entry.checks.length ||
       !validDay(day) ||
       !validDay(entry.observed) ||
@@ -46,20 +46,25 @@ export function accessRows(grid, day = planningDay(), filter = {}) {
       refs.some(
         (s) => !s || !validDay(s.checked) || s.checked > day || !validDay(s.reviewOn) || s.reviewOn <= day,
       );
+    const conflict =
+      entry.grade === 'conflict' || checks.some((c) => c.kind === 'map' && c.access === 'unknown');
+    const needsReview = stale || conflict;
     if (filter.type === 'review' ? !needsReview : filter.type && filter.type !== entry.kind) continue;
     const calendar = entry.years.length
       ? entry.years.join(entry.window === 'range' ? ' bis ' : ' oder ')
       : null;
     const isArchive = entry.sourceStamp && validDay(day) && entry.sourceStamp.slice(0, 4) < day.slice(0, 4);
-    const tag = needsReview
+    const tag = stale
       ? 'Erneut prüfen'
-      : entry.grade === 'unverified'
-        ? 'Inhalt offen'
-        : entry.grade === 'listed'
-          ? 'Verzeichnis'
-          : isArchive
-            ? 'Archiv'
-            : 'Betreiberhinweis';
+      : conflict
+        ? 'Zugang offen'
+        : entry.grade === 'unverified'
+          ? 'Inhalt offen'
+          : entry.grade === 'listed'
+            ? 'Verzeichnis'
+            : isArchive
+              ? 'Archiv'
+              : 'Betreiberhinweis';
     const period = calendar
       ? 'Zieljahre ' + calendar
       : entry.sourceStamp

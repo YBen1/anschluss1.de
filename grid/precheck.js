@@ -92,6 +92,7 @@ function routeFor(route, req, proof) {
       status = 'Im Auskunftsbereich';
     }
   }
+  if (route.kind === 'map' && route.access === 'unknown') status = 'Kartenzugang offen';
   if (!proof.current) status = 'Quelle erneut prüfen';
   const reason =
     power === null
@@ -146,6 +147,7 @@ export function routeSummary(result) {
   const a = result.prechecks ?? [];
   if (!a.length) return '';
   if (a.some((t) => !t.proof.current)) return 'Vorabfrage · Stand prüfen';
+  if (a.some((t) => t.route.kind === 'map' && t.route.access === 'unknown')) return 'Kartenzugang offen';
   if (a.some((t) => t.fit === 'boundary')) return 'Vorabfrage · Grenze klären';
   if (a.some((t) => t.fit === 'input')) return 'Vorabfrage · Leistung klären';
   if (a.every((t) => t.fit === 'outside')) return 'Vorabfrage außerhalb des Bereichs';

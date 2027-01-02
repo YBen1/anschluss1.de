@@ -1,5 +1,9 @@
+import { stageAvailability, filingConditions, selectStages } from './filing-stages.js';
 import { filingCheck } from './filing.js';
 import { candidateRequest } from './candidate.js';
+import { stuttgartDocuments } from './stuttgart.js';
+import { houseDocuments } from './house.js';
+import { leipzigExample } from './leipzig.js';
 import { advanceFor } from './advance.js';
 import { studyQuote } from './study-price.js';
 import { timePlan } from './durations.js';
@@ -294,6 +298,7 @@ export function applicability(p, r) {
         missing.push('Den abweichenden Netzaufbau vor der Einreichung mit Stromnetz Berlin klären.');
     }
   }
+  filingConditions(p, r, reasons, missing);
   if (['beu-pv-lv', 'syna-pv-lv'].includes(p.id) && r.project === 'solar') {
     const kw = convert(r.ratedPower, r.ratedUnit, 'kW');
     const net = powerAt(r, 'kW', 'additional', 'feed');
@@ -709,7 +714,10 @@ function bernauPV(p, r, lead) {
   return { ...p, forms, formGuide, documents };
 }
 
-function projectProcedure(p, r, lead) {
+function projectProcedure(p, r, lead, allowStages) {
+  if (p.house) p = houseDocuments(p, r);
+  if(p.operators?.includes('stg')) p=stuttgartDocuments(p,r);
+  if (p.readiness) p = selectStages(p, r, allowStages);
   if (p.id === 'beu-pv-lv') p = bernauPV(p, r, lead);
   if (p.id === 'dus-repart') {
     const technical =
@@ -757,6 +765,7 @@ export function proceduresFor(grid, r, now = new Date()) {
     .filter((p) => p.operators.includes(r.operator))
     .map((p) => {
       const fit = applicability(p, r);
+      stageAvailability(grid, p, fit, day);
       const schedule = procedurePhase(p, now);
       const proof = evidenceAt(p.sources, grid, day);
       const lead =
@@ -766,7 +775,12 @@ export function proceduresFor(grid, r, now = new Date()) {
       return {
         onDay: day,
         ...(lead ? { installationLead: lead } : {}),
-        profile: projectProcedure(p, r, lead),
+        profile: projectProcedure(
+          p,
+          r,
+          lead,
+          fit.fit === 'possible' && proof.current && schedule.phase === 'guide',
+        ),
         filing: fit.fit === 'outside' ? null : filingCheck(p, r),
         ...fit,
         ...schedule,
@@ -1275,6 +1289,8 @@ export function evaluate(grid, input, now = new Date(), context) {
     result.tasks.push(study.message);
   }
   result.works = contextWorks(grid, result);
+  const leipzig=leipzigExample(result);
+  if (leipzig) result.tasks.push(leipzig.task);
   result.advance = advanceFor(result, (ids) => evidenceAt(ids, grid, day));
   if (result.advance) result.tasks.push(result.advance.task);
   result.timePlan = timePlan(grid, result, (ids) => evidenceAt(ids, grid, day));

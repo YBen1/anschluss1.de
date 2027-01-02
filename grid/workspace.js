@@ -1,3 +1,6 @@
+import { bindStuttgart } from './stuttgart-cost.js';
+import { bindLeipzig } from './leipzig-cost.js';
+import { bindHouse } from './house-cost.js';
 import { projectStorage } from './project-store.js';
 import { escapeHTML as h } from './markup.js';
 import { candidateRequest, omittedLocalFacts } from './candidate.js';
@@ -102,6 +105,7 @@ export function setupNetData({
   getSite,
   getRequest,
   getState,
+  locate,
   showView,
   toast,
   plannerUI,
@@ -141,15 +145,16 @@ export function setupNetData({
       toast('Häkchen nur in dieser Sitzung gespeichert.');
     }
   }
-  function openDialog(title, html) {
+  function openDialog(title, html, assessment = null) {
     $('facts-heading').textContent = title;
     body.innerHTML = html;
+    if (assessment) { bindHouse(body, assessment); bindLeipzig(body, assessment); bindStuttgart(body, assessment); }
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
   }
   function review() {
     if (!grid || !request) return;
-    openDialog(request.operator?.name || 'Projektprüfung', assessmentHTML(grid, request));
+    openDialog(request.operator?.name || 'Projektprüfung', assessmentHTML(grid, request), request);
     const unit = missingDrawUnit(request);
     const quote = body.querySelector('.quote');
     if (!unit || !quote) return;
@@ -198,7 +203,7 @@ export function setupNetData({
       return;
     }
     openDialog(worksheet.title, html);
-    worksheet.mount({ body, dialog, grid, result, site, isCurrent, saveText: download });
+    worksheet.mount({ body, dialog, grid, result, site, isCurrent, locate, saveText: download });
   }
   function draft() {
     if (!grid || !request || !getSite()) return;
@@ -339,7 +344,7 @@ export function setupNetData({
         openDialog(
           op.name,
           '<button class="button" type="button" id="adopt-op">Als Szenario im Planer öffnen →</button>' +
-            assessmentHTML(grid, r),
+            assessmentHTML(grid, r),r,
         );
         $('adopt-op').onclick = () => apply(values, scenario.state, operator);
       }
@@ -462,7 +467,7 @@ export function setupNetData({
     directory,
     review,
     inspect: (titleEntry) => {
-      if (grid) openDialog(titleEntry.site.name || 'Standort', assessmentHTML(grid, titleEntry.result));
+      if (grid) openDialog(titleEntry.site.name || 'Standort', assessmentHTML(grid, titleEntry.result), titleEntry.result);
     },
     marks,
     getGrid: () => grid,
