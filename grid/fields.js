@@ -89,7 +89,7 @@ export function projectHTML() {
  ${dropdown('duration', 'Nutzungsdauer', { unknown: 'Noch offen', permanent: 'Dauerhafter Anschluss', temporary: 'Befristeter Anschluss' })}
  ${field('durationMonths', 'Befristung in Monaten', months)}
  ${field('horizonMonths', 'Geplante Umsetzung in Monaten', months)}
- ${dropdown('combined', 'Gemeinsamer Netzpunkt für EE-Anlage und Speicher?', yesNo)}
+ ${dropdown('combined', 'Gemeinsamer Netzpunkt für Erzeugungsanlage und Speicher?', yesNo)}
  ${dropdown('support', 'Einstufung nach EEG oder KWKG bestätigt?', yesNo)}
  ${dropdown('redundancy', 'Versorgung', { single: 'Einfach', n1: 'N−1 gewünscht' })}
  </details>
@@ -181,7 +181,7 @@ export function projectControls(root) {
     visible('energyMWh', battery);
     visible('chargingKVA', p === 'charging' && el('level').value === 'lv' && dir !== 'feed');
     visible('storage', battery);
-    visible('combined', battery || ['solar', 'wind'].includes(p));
+    visible('combined', battery || ['solar', 'wind', 'generation'].includes(p));
     visible('existing', inc && dir !== 'feed');
     visible('pairedPower', dir !== 'feed');
     const second = pairedUnit(el('unit').value);

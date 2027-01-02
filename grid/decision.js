@@ -339,8 +339,16 @@ export function applicability(p, r) {
   }
   if (e.scopeCheck) missing.push(e.scopeCheck);
   if (e.service) {
-    if (r.service === 'granted') exclusions.push('Bestätigte Daseinsvorsorge gesondert prüfen.');
-    else if (r.service !== 'ordinary') missing.push('Ausnahme für ortsnotwendige Daseinsvorsorge prüfen.');
+    // A confirmed request for essential local services stays in Fair Grid.
+    // Other procedures can explicitly exclude it and direct it to a separate route.
+    if (r.service === 'granted') {
+      if (!hamburgPriority(p, r)) exclusions.push('Bestätigte Daseinsvorsorge gesondert prüfen.');
+    } else if (r.service !== 'ordinary')
+      missing.push(
+        p.id === 'hh-fair'
+          ? 'Einstufung klären. Für eine Priorisierung im Antrag die ortsnotwendige Daseinsvorsorge begründen und belegen. HNE entscheidet.'
+          : 'Ausnahme für ortsnotwendige Daseinsvorsorge prüfen.',
+      );
   }
   if (e.siteGroup && r.aggregate !== 'yes') {
     missing.push(
@@ -603,6 +611,7 @@ export function applicationLabel(row, proof = row.proof) {
   if (row.routeGate) return row.routeGate;
   if (row.intakeDependent) return 'Zuerst Zuteilung klären';
   if (requiresHour(row)) return 'Heute · Uhrzeit klären';
+  if (row.phase === 'open' && row.fit === 'clarify') return 'Antragsphase · Kriterien offen';
   return PHASES[row.phase];
 }
 
@@ -714,7 +723,26 @@ function bernauPV(p, r, lead) {
   return { ...p, forms, formGuide, documents };
 }
 
+function hamburgPriority(p, r) {
+  return (
+    p.id === 'hh-fair' &&
+    p.eligibility.service === 'exception' &&
+    r.operator === 'hne' &&
+    r.service === 'granted'
+  );
+}
 function projectProcedure(p, r, lead, allowStages) {
+  if (hamburgPriority(p, r)) {
+    p = {
+      ...p,
+      method: 'criteria',
+      title: 'Fair Grid · ortsnotwendige Daseinsvorsorge',
+      summary:
+        'Laut Ihrer Angabe liegt die Bestätigung von HNE vor. Es gilt eine eigene Rangfolge nach Planungsreife ohne Repartierung. Die Leistung ist offen.',
+      next:
+        'Nachweise zur Zuordnung und zur Planungsreife mit der Bestätigung von HNE abgleichen. Eine Kapazitätszuteilung gesondert klären.',
+    };
+  }
   if (p.house) p = houseDocuments(p, r);
   if(p.operators?.includes('stg')) p=stuttgartDocuments(p,r);
   if (p.readiness) p = selectStages(p, r, allowStages);
@@ -869,6 +897,7 @@ export function capacityFor(grid, r, procedures, day) {
         if (procedure?.fit === 'outside') context = 'outside';
         else context = stale || day.slice(0, 4) !== String(closed.year) ? 'pastRound' : 'submitted';
       } else if (archive) context = 'archive';
+      else if (record.appliesTo === 'hh-regular' && r.service === 'granted') context = 'outside';
       else if (planned) context = 'planned';
       else if (procedure?.fit === 'outside') context = 'outside';
       else if (stale || record.asOf > day) context = 'review';
@@ -1063,6 +1092,9 @@ export function evaluate(grid, input, now = new Date(), context) {
   const applicable = procedures
     .filter((p) => p.fit !== 'outside')
     .sort((a, b) => Number(b.fit === 'possible') - Number(a.fit === 'possible'));
+  // An undetermined point in an open round must not hide its deadline behind a later round.
+  if (applicable.some((p) => p.phase === 'open'))
+    applicable.sort((a, b) => Number(a.phase === 'future') - Number(b.phase === 'future'));
   for (const route of applicable) {
     const gate = route.profile.intakeGate;
     if (gate && applicable.some((p) => p.profile.id === gate)) route.intakeDependent = true;
@@ -1200,6 +1232,17 @@ export function evaluate(grid, input, now = new Date(), context) {
     .sort((a, b) =>
       (a.event.date + (a.event.time ?? '')).localeCompare(b.event.date + (b.event.time ?? '')),
     );
+  // A later potential round is not evidence that the current application qualifies.
+  const currentRound = applicable.find((p) => p.phase === 'open' && !p.blocked && p.profile.id === 'hh-fair');
+  const roundNote = !currentRound
+    ? ''
+    : !currentRound.proof.current
+      ? 'Aktuelle Teilnahmebedingungen für diese Runde bei Hamburger Energienetze prüfen.'
+      : currentRound.fit === 'clarify'
+        ? currentRound.missing[0]
+        : hamburgPriority(currentRound.profile, req)
+          ? 'Eigene Rangfolge nach Planungsreife laut Ihrer Angabe zum Vorrang. Die Zuteilung bleibt offen.'
+          : '';
   const message =
     locality && !locality.canAddress
       ? locality.task
@@ -1222,9 +1265,10 @@ export function evaluate(grid, input, now = new Date(), context) {
                       ? (pending[0] === 'draw' ? 'Für den Bezug' : 'Für die Einspeisung') +
                         ' ist kein neuer Antragszeitraum belegt. Beide Leistungsrichtungen getrennt klären.'
                       : 'Ein neuer Antragszeitraum ist bislang nicht belegt.'
-                    : applicable.some((x) => x.fit === 'possible' && x.proof.current)
-                      ? 'Passender Verfahrenshinweis. Netzpunkt und Leistung beim Betreiber prüfen lassen.'
-                      : 'Voraussetzungen und aktuellen Verfahrensstand prüfen.';
+                    : roundNote ||
+                      (applicable.some((x) => x.phase !== 'future' && x.fit === 'possible' && x.proof.current)
+                        ? 'Passender Verfahrenshinweis. Netzpunkt und Leistung beim Betreiber prüfen lassen.'
+                        : 'Voraussetzungen und aktuellen Verfahrensstand prüfen.');
   const result = {
     req,
     operator,
@@ -1327,7 +1371,8 @@ export function procedureLead(r) {
             : 'Antragszeitraum für Einspeisung unbestätigt',
       };
   }
-  const options = live.length ? live : r.applicable;
+  const active = live.some((p) => p.phase === 'open') ? live.filter((p) => p.phase !== 'future') : live;
+  const options = active.length ? active : r.applicable;
   const possible = options.filter((p) => p.fit === 'possible');
   const focus = possible.length ? possible : options;
   const multiple = focus.length > 1 && !r.holds.length && !r.zeroRound.length;
